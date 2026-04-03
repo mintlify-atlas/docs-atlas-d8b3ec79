@@ -1,0 +1,272 @@
+---
+title: "Token"
+description: "API reference for the Token type in AuthFoundation."
+---
+
+`Token` represents the full set of credentials returned by an OAuth2/OIDC authorization server, including the access token, optional refresh token, optional ID token, and associated metadata.
+
+```swift
+public struct Token: Sendable, Codable, Equatable, Hashable, HasClaims, Expires
+```
+
+---
+
+## Properties
+
+### `id`
+
+A unique string identifier assigned to this token when it is stored. Used to look up credentials via `Credential.allIDs` and `Credential.with(id:)`.
+
+```swift
+public let id: String
+```
+
+---
+
+### `accessToken`
+
+The OAuth2 access token string. Used to authorize requests to resource servers.
+
+```swift
+public let accessToken: String
+```
+
+---
+
+### `tokenType`
+
+The token type string, typically `"Bearer"`.
+
+```swift
+public let tokenType: String
+```
+
+---
+
+### `expiresIn`
+
+The expiration duration (in seconds) for the access token, as reported by the authorization server.
+
+```swift
+public let expiresIn: TimeInterval
+```
+
+---
+
+### `issuedAt`
+
+The date this token was issued. May be `nil` if not provided by the server.
+
+```swift
+public let issuedAt: Date?
+```
+
+---
+
+### `scope`
+
+The list of OAuth2 scopes granted for this token.
+
+```swift
+public var scope: [String]?
+```
+
+---
+
+### `refreshToken`
+
+The refresh token string, present when the `offline_access` scope was requested.
+
+```swift
+public var refreshToken: String?
+```
+
+---
+
+### `idToken`
+
+The ID token, parsed as a `JWT` instance. Contains OIDC identity claims about the authenticated user.
+
+```swift
+public let idToken: JWT?
+```
+
+Access user claims via the `JWT` API:
+
+```swift
+if let idToken = token.idToken {
+    print(idToken.subject)   // User's unique subject identifier
+    print(idToken.email)     // User's email address
+    print(idToken.name)      // User's full name
+}
+```
+
+---
+
+### `deviceSecret`
+
+The device secret, present when the `device_sso` scope was requested (Native SSO).
+
+```swift
+public var deviceSecret: String?
+```
+
+---
+
+### `issuedTokenType`
+
+The `issued_token_type` claim, used in Token Exchange Flow responses (RFC 8693).
+
+```swift
+public var issuedTokenType: String?
+```
+
+---
+
+### `isRefreshing`
+
+Indicates whether a token refresh is currently in progress.
+
+```swift
+public var isRefreshing: Bool
+```
+
+---
+
+### `context`
+
+The `Token.Context` that records which `OAuth2Client` configuration and client settings were used to create this token.
+
+```swift
+public let context: Context
+```
+
+---
+
+## Computed Properties
+
+The `Token` type conforms to the `Expires` protocol, which adds:
+
+### `expiresAt`
+
+The absolute `Date` at which this token's access token expires (calculated from `issuedAt + expiresIn`). Returns `nil` if `issuedAt` is not available.
+
+```swift
+public var expiresAt: Date? { get }
+```
+
+### `isExpired`
+
+Returns `true` if the access token has passed its `expiresAt` date.
+
+```swift
+public var isExpired: Bool { get }
+```
+
+---
+
+## Methods
+
+### `token(of:)`
+
+Returns the raw token string for the specified kind.
+
+```swift
+public func token(of kind: Kind) -> String?
+```
+
+<ParamField path="kind" type="Token.Kind" required>
+  The type of token string to retrieve.
+</ParamField>
+
+**Returns:** The raw token string, or `nil` if this `Token` does not contain the requested kind.
+
+---
+
+### `from(refreshToken:scope:using:)`
+
+Creates a new `Token` by performing a refresh token exchange against the authorization server.
+
+```swift
+public static func from(
+    refreshToken: String,
+    scope: [String]? = nil,
+    using client: OAuth2Client
+) async throws -> Token
+```
+
+<ParamField path="refreshToken" type="String" required>
+  The refresh token string to exchange.
+</ParamField>
+
+<ParamField path="scope" type="[String]?">
+  Optional array of scopes to request. Defaults to the original scopes.
+</ParamField>
+
+<ParamField path="client" type="OAuth2Client" required>
+  The `OAuth2Client` that corresponds to the configuration originally used to create the refresh token.
+</ParamField>
+
+---
+
+## Enumerations
+
+### `Token.Kind`
+
+Identifies which token string a given operation should act on.
+
+```swift
+public enum Kind: String, Sendable {
+    case accessToken  = "access_token"
+    case refreshToken = "refresh_token"
+    case idToken      = "id_token"
+    case deviceSecret = "device_secret"
+}
+```
+
+---
+
+### `Token.RevokeType`
+
+Identifies which token(s) to revoke. Used by `Credential.revoke(type:)` and `OAuth2Client.revoke(_:type:)`.
+
+```swift
+public enum RevokeType: Sendable, CaseIterable {
+    /// Revokes the access token only.
+    case accessToken
+
+    /// Revokes the refresh token (and implicitly the access token).
+    case refreshToken
+
+    /// Revokes the device secret.
+    case deviceSecret
+
+    /// Revokes all applicable tokens.
+    case all
+}
+```
+
+---
+
+## Claims Access
+
+`Token` conforms to `HasClaims`, giving it subscript access to the underlying JSON payload of the token response. Use `Token.TokenClaim` as the key type:
+
+```swift
+public enum TokenClaim: String, IsClaim, CaseIterable {
+    case accessToken     = "access_token"
+    case tokenType       = "token_type"
+    case expiresIn       = "expires_in"
+    case refreshToken    = "refresh_token"
+    case scope
+    case idToken         = "id_token"
+    case issuedTokenType = "issued_token_type"
+    case deviceSecret    = "device_secret"
+}
+```
+
+**Example:**
+
+```swift
+let scopeValue: [String]? = token[.scope]
+```

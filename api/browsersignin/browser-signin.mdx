@@ -1,0 +1,330 @@
+---
+title: "BrowserSignin"
+description: "API reference for the BrowserSignin library."
+---
+
+`BrowserSignin` simplifies browser-based OIDC authentication on Apple platforms. It wraps `AuthorizationCodeFlow` and `SessionLogoutFlow`, managing the browser session lifecycle using `ASWebAuthenticationSession`.
+
+```swift
+@MainActor
+public final class BrowserSignin
+```
+
+> **Platform availability:** BrowserSignin requires Apple platforms. It supports iOS, macOS, tvOS, visionOS, and macCatalyst. The underlying `ASWebAuthenticationSession` requires iOS 13+, macOS 10.15+, tvOS 16+, watchOS 7+, or visionOS 1.0+.
+
+---
+
+## Shared Instance
+
+### `shared`
+
+The active shared `BrowserSignin` instance. Automatically initialized from `Okta.plist` if present.
+
+```swift
+public private(set) static var shared: BrowserSignin? { get }
+```
+
+Assigning a new `BrowserSignin` instance to any property that stores it (such as through the `init(loginFlow:logoutFlow:)` initializer) automatically sets it as the shared instance.
+
+---
+
+## Initializers
+
+### `init()`
+
+Reads client configuration from the application bundle's `Okta.plist` file.
+
+```swift
+public convenience init() throws
+```
+
+Throws `OAuth2Client.PropertyListConfigurationError.defaultPropertyListNotFound` if no `Okta.plist` is present.
+
+---
+
+### `init(plist:)`
+
+Reads client configuration from a specific plist file URL.
+
+```swift
+public convenience init(plist fileURL: URL) throws
+```
+
+<ParamField path="fileURL" type="URL" required>
+  File URL to a `.plist` containing client configuration keys.
+</ParamField>
+
+---
+
+### `init(issuerURL:clientId:scope:redirectUri:logoutRedirectUri:additionalParameters:)`
+
+Initializes a session using explicit credential values.
+
+```swift
+public convenience init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    redirectUri: URL,
+    logoutRedirectUri: URL? = nil,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+<ParamField path="issuerURL" type="URL" required>
+  The Okta org issuer URL (e.g. `https://example.okta.com`).
+</ParamField>
+
+<ParamField path="clientId" type="String" required>
+  The OAuth2 client ID.
+</ParamField>
+
+<ParamField path="scope" type="ClaimCollection<[String]>" required>
+  The requested OAuth2 scopes (e.g. `"openid profile email offline_access"`).
+</ParamField>
+
+<ParamField path="redirectUri" type="URL" required>
+  The redirect URI registered for this client. Supports both custom URI schemes (`com.example.app:/callback`) and HTTPS Universal Links (requires associated domains configuration).
+</ParamField>
+
+<ParamField path="logoutRedirectUri" type="URL?">
+  The logout redirect URI. Required if you intend to call `signOut(from:)`.
+</ParamField>
+
+<ParamField path="additionalParameters" type="[String: any APIRequestArgument]?">
+  Optional extra query string parameters added to authorization and logout requests.
+</ParamField>
+
+---
+
+### `init(loginFlow:logoutFlow:)`
+
+Initializes from pre-built flow objects. Also sets `BrowserSignin.shared` to this instance.
+
+```swift
+public init(loginFlow: AuthorizationCodeFlow, logoutFlow: SessionLogoutFlow?)
+```
+
+---
+
+## Instance Properties
+
+### `signInFlow`
+
+The underlying `AuthorizationCodeFlow` that drives sign-in.
+
+```swift
+public nonisolated let signInFlow: AuthorizationCodeFlow
+```
+
+### `signOutFlow`
+
+The optional `SessionLogoutFlow` that drives sign-out. `nil` if no `logoutRedirectUri` was configured.
+
+```swift
+public nonisolated let signOutFlow: SessionLogoutFlow?
+```
+
+### `options`
+
+Controls the presentation and behavior of the browser session.
+
+```swift
+public var options: Option
+```
+
+### `ephemeralSession`
+
+Convenience property for toggling ephemeral (private) browsing sessions. Equivalent to setting/clearing `.ephemeralSession` in `options`.
+
+```swift
+public var ephemeralSession: Bool { get set }
+```
+
+---
+
+## Methods
+
+### `signIn(from:context:) -> Token`
+
+Starts the sign-in flow by presenting the browser to the user.
+
+```swift
+@MainActor
+public func signIn(
+    from window: WindowAnchor? = nil,
+    context: AuthorizationCodeFlow.Context = .init()
+) async throws -> Token
+```
+
+<ParamField path="window" type="WindowAnchor?">
+  The window to present the browser from. On iOS this is a `UIWindow`; on macOS it is an `NSWindow`.
+</ParamField>
+
+<ParamField path="context" type="AuthorizationCodeFlow.Context">
+  Optional context to customize the authorization request (login hint, ACR values, prompt mode, etc.).
+</ParamField>
+
+**Returns:** The `Token` for the authenticated user.
+
+**Example:**
+
+```swift
+let token = try await BrowserSignin.shared?.signIn(from: view.window)
+let credential = try Credential.store(token)
+```
+
+---
+
+### `signOut(from:credential:context:)`
+
+Signs out the user by presenting the OIDC logout endpoint in a browser, using a stored `Credential` to supply the ID token hint.
+
+```swift
+@discardableResult
+@MainActor
+public func signOut(
+    from window: WindowAnchor? = nil,
+    credential: Credential?,
+    context: SessionLogoutFlow.Context = .init()
+) async throws -> URL
+```
+
+<ParamField path="window" type="WindowAnchor?">
+  The window to present the browser from.
+</ParamField>
+
+<ParamField path="credential" type="Credential?">
+  The credential whose ID token will be sent as the `id_token_hint` to the logout endpoint.
+</ParamField>
+
+<ParamField path="context" type="SessionLogoutFlow.Context">
+  Optional context to customize the logout request.
+</ParamField>
+
+**Returns:** The final redirect URL after logout completes.
+
+---
+
+### `signOut(from:token:context:)`
+
+Signs out using a `Token` object directly.
+
+```swift
+@discardableResult
+@MainActor
+public func signOut(
+    from window: WindowAnchor? = nil,
+    token: Token?,
+    context: SessionLogoutFlow.Context = .init()
+) async throws -> URL
+```
+
+---
+
+### `cancel()`
+
+Cancels any in-progress sign-in or sign-out browser session.
+
+```swift
+@MainActor
+public func cancel() async
+```
+
+---
+
+## BrowserSignin.Option
+
+An `OptionSet` that controls browser session behavior.
+
+```swift
+public struct Option: Sendable, OptionSet {
+    public let rawValue: Int
+
+    /// Use an ephemeral (private) browser session that does not share cookies
+    /// or browser state with the system browser or other sessions.
+    public static let ephemeralSession: Option
+}
+```
+
+---
+
+## BrowserSigninError
+
+Errors thrown by `BrowserSignin` operations.
+
+```swift
+public enum BrowserSigninError: Error {
+    /// No compatible browser authentication provider is available on this platform.
+    case noCompatibleAuthenticationProviders
+
+    /// Sign-out was attempted but no logout flow is configured.
+    case noSignOutFlowProvided
+
+    /// The browser session could not be started.
+    case cannotStartBrowserSession
+
+    /// The authorization URL could not be composed.
+    case cannotComposeAuthenticationURL
+
+    /// An error was returned from the authentication provider.
+    case authenticationProvider(error: any Error)
+
+    /// No response was received from the authentication provider.
+    case noAuthenticatorProviderResponse
+
+    /// The authorization server returned an error.
+    case serverError(_ error: OAuth2ServerError)
+
+    /// The redirect URI scheme is not valid.
+    case invalidRedirectScheme(_ scheme: String?)
+
+    /// The user cancelled the login.
+    case userCancelledLogin(_ reason: String? = nil)
+
+    /// An ID token was expected but not returned.
+    case missingIdToken
+
+    /// An underlying OAuth2 error occurred.
+    case oauth2(error: OAuth2Error)
+
+    /// A generic underlying error.
+    case generic(error: any Error)
+
+    /// An error described by a plain message string.
+    case genericError(message: String)
+}
+```
+
+---
+
+## HTTPS Redirect URI Support
+
+`BrowserSignin` supports `https://` redirect URIs (Universal Links / Associated Domains), in addition to custom URI schemes. To use HTTPS redirects:
+
+1. Add the redirect URI domain to your app's **Associated Domains** capability as a `webcredential`.
+2. Ensure your app's identifier is listed in the `webcredentials` section of the domain's `/.well-known/apple-app-site-association` file.
+3. Set `redirect_uri` in your client configuration to the `https://` URL.
+
+> Minimum platform versions for HTTPS redirect support via `ASWebAuthenticationSession`: iOS 17.4, macOS 14.4, watchOS 10.4, tvOS 17.4, visionOS 1.1.
+
+---
+
+## Callback-Based API
+
+All async methods also have completion-handler variants for use outside of Swift Concurrency:
+
+```swift
+public func signIn(
+    from window: WindowAnchor?,
+    context: AuthorizationCodeFlow.Context = .init(),
+    completion: @escaping (Result<Token, BrowserSigninError>) -> Void
+)
+
+public func signOut(
+    from window: WindowAnchor?,
+    credential: Credential? = .default,
+    context: SessionLogoutFlow.Context = .init(),
+    completion: @escaping (Result<URL, BrowserSigninError>) -> Void
+)
+```

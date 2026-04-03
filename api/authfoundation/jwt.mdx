@@ -1,0 +1,280 @@
+---
+title: "JWT"
+description: "API reference for JWT parsing and claims in AuthFoundation."
+---
+
+AuthFoundation provides a full suite of types for working with JSON Web Tokens (JWTs), JSON Web Keys (JWKs), and structured claim access.
+
+---
+
+## JWT
+
+Represents the parsed contents of a JWT token string, giving access to its header, payload claims, and signature.
+
+```swift
+public struct JWT: RawRepresentable, Sendable, Codable, HasClaims, Expires
+```
+
+### Initializers
+
+#### `init(_:)`
+
+Designated initializer. Parses a raw JWT string into its component parts.
+
+```swift
+public init(_ token: String) throws
+```
+
+<ParamField path="token" type="String" required>
+  A dot-separated JWT string in the format `header.payload.signature`.
+</ParamField>
+
+Throws `JWTError.badTokenStructure` if the string does not have two or three components, or `JWTError.invalidBase64Encoding` if the parts cannot be decoded.
+
+#### `init?(rawValue:)`
+
+Failable initializer for use with `RawRepresentable`.
+
+```swift
+public init?(rawValue: String)
+```
+
+---
+
+### Properties
+
+#### `rawValue`
+
+The original JWT string.
+
+```swift
+public let rawValue: String
+```
+
+#### `header`
+
+Decoded JWT header containing the signing key ID and algorithm.
+
+```swift
+public let header: JWT.Header
+```
+
+```swift
+public struct Header: Sendable, Decodable {
+    /// The ID of the key used to sign this token (`kid`).
+    public let keyId: String
+
+    /// The signing algorithm (`alg`), e.g. `RS256`.
+    public let algorithm: JWK.Algorithm
+}
+```
+
+#### `body`
+
+The raw JSON payload as a `JSON` value.
+
+```swift
+public var body: JSON
+```
+
+#### `signature`
+
+The Base64URL-encoded signature portion of the JWT, or `nil` for unsigned tokens.
+
+```swift
+public var signature: String?
+```
+
+---
+
+### Standard Claim Accessors
+
+These properties are available because `JWT` conforms to `HasClaims` with `ClaimType == JWTClaim`:
+
+```swift
+public var issuer: String?           // "iss"
+public var audience: String?         // "aud"
+public var expirationTime: Date?     // "exp"
+public var issuedAt: Date?           // "iat"
+public var notBefore: Date?          // "nbf"
+public var scope: [String]?          // "scope" / "scp"
+public var authenticationContext: String? // "acr"
+public var expiresIn: TimeInterval   // "expires_in" (0 if absent)
+```
+
+Additional claims available via the `HasClaims` extension on `JWTClaim`:
+
+```swift
+public var subject: String?          // "sub"
+public var name: String?             // "name"
+public var givenName: String?        // "given_name"
+public var familyName: String?       // "family_name"
+public var email: String?            // "email"
+public var emailVerified: Bool?      // "email_verified"
+public var phoneNumber: String?      // "phone_number"
+public var preferredUsername: String? // "preferred_username"
+public var updatedAt: Date?          // "updated_at"
+```
+
+---
+
+### Subscript Access
+
+Access any claim by name using `JWTClaim` enum values or a raw string key:
+
+```swift
+// Using a well-known claim enum
+let sub: String? = jwt[.subject]
+let exp: Date?   = jwt[.expirationTime]
+
+// Using a custom claim key
+let customValue: String? = jwt["custom_claim"]
+```
+
+---
+
+### `validate(using:)`
+
+Verifies the JWT signature against a `JWKS` keyset.
+
+```swift
+public func validate(using keySet: JWKS) throws -> Bool
+```
+
+<ParamField path="keySet" type="JWKS" required>
+  The JSON Web Key Set to verify this token against.
+</ParamField>
+
+**Returns:** `true` if the signature is valid.
+
+Throws `JWTError` if validation cannot be performed.
+
+---
+
+## JWTClaim
+
+An enumeration of well-known JWT/OIDC claim names, used as keys when accessing claims via `HasClaims`.
+
+```swift
+public enum JWTClaim: Sendable, Codable, IsClaim {
+    case issuer             // "iss"
+    case subject            // "sub"
+    case audience           // "aud"
+    case expirationTime     // "exp"
+    case notBefore          // "nbf"
+    case issuedAt           // "iat"
+    case jwtId              // "jti"
+    case nonce              // "nonce"
+    case authTime           // "auth_time"
+    case authContextClassReference  // "acr"
+    case authMethodsReference       // "amr"
+    case scope              // "scope"
+    case clientId           // "client_id"
+    case name               // "name"
+    case givenName          // "given_name"
+    case familyName         // "family_name"
+    case middleName         // "middle_name"
+    case nickname           // "nickname"
+    case preferredUsername  // "preferred_username"
+    case email              // "email"
+    case emailVerified      // "email_verified"
+    case phoneNumber        // "phone_number"
+    case gender             // "gender"
+    case birthdate          // "birthdate"
+    case zoneinfo           // "zoneinfo"
+    case locale             // "locale"
+    case updatedAt          // "updated_at"
+    case groups             // "groups"
+    case roles              // "roles"
+    case expiresIn          // "expires_in"
+    case custom(_ name: String)   // arbitrary claim key
+    // ... and many more registered IANA claims
+}
+```
+
+---
+
+## HasClaims
+
+A protocol that types conforming to structured claim access must adopt. `JWT` and `Token` both conform to it.
+
+```swift
+public protocol HasClaims {
+    associatedtype ClaimType: IsClaim
+    var payload: [String: any Sendable] { get }
+    subscript<T>(_ claim: ClaimType) -> T? { get }
+}
+```
+
+Use subscript access or typed convenience properties to read claim values from any `HasClaims` conformer:
+
+```swift
+let email: String? = token.idToken?[.email]
+let exp: Date?     = token.idToken?[.expirationTime]
+```
+
+---
+
+## JWK and JWKS
+
+### JWK
+
+Represents a single JSON Web Key.
+
+```swift
+public struct JWK: Sendable, Decodable
+```
+
+Key fields: `keyId` (`kid`), `keyType` (`kty`), `algorithm` (`alg`), `use`.
+
+### JWKS
+
+A collection of `JWK` values as returned by the authorization server's JWKS endpoint.
+
+```swift
+public struct JWKS: Sendable, Decodable
+```
+
+Obtain a `JWKS` via `OAuth2Client.jwks()`:
+
+```swift
+let keySet = try await oauth2Client.jwks()
+let isValid = try jwt.validate(using: keySet)
+```
+
+---
+
+## JWTError
+
+Error cases thrown during JWT parsing and validation:
+
+```swift
+public enum JWTError: Error {
+    /// The token string does not have the expected dot-separated structure.
+    case badTokenStructure
+
+    /// One or more token components could not be Base64URL-decoded.
+    case invalidBase64Encoding
+
+    /// The token's signature did not pass verification.
+    case signatureInvalid
+
+    /// No matching key was found in the provided JWKS.
+    case cannotGenerateKey
+
+    /// The signing algorithm is not supported.
+    case unsupportedAlgorithm(JWK.Algorithm)
+
+    /// The issuer claim does not match the expected value.
+    case invalidIssuer
+
+    /// The audience claim does not match the expected client ID.
+    case invalidAudience
+
+    /// The token's `iat` or `exp` claims are outside the acceptable window.
+    case issueTimeNotFound
+
+    /// The nonce in the token does not match the nonce sent in the request.
+    case nonceMismatch
+}
+```

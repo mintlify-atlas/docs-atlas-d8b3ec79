@@ -1,97 +1,64 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Okta Mobile Swift SDK"
+description: "A modular Swift SDK for authenticating users on Apple platforms using OAuth 2.0 and OpenID Connect."
 ---
 
-## Setting up
+The Okta Mobile Swift SDK is a collection of modular libraries that enable iOS, macOS, tvOS, watchOS, and visionOS applications to authenticate users, manage tokens securely, and authorize network requests — all with Swift 6 concurrency support.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Authenticate your first user in minutes with browser-based sign-in.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Add the SDK to your project via Swift Package Manager or CocoaPods.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Authentication Flows" icon="key" href="/flows/browser-signin">
+    Choose the right authentication flow for your app's use case.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Credential Management" icon="shield" href="/credentials/overview">
+    Store, retrieve, and refresh tokens using the built-in Credential system.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## SDK libraries
 
-Everything you need to create world-class documentation.
+The SDK is modular — include only the libraries your app needs.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="AuthFoundation" icon="layer-group" href="/api/authfoundation/credential">
+    Core token management, Keychain storage, JWT parsing, and networking. Required by all other libraries.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="BrowserSignin" icon="globe" href="/api/browsersignin/browser-signin">
+    Web-based OIDC sign-in using `ASWebAuthenticationSession`. The simplest way to add sign-in.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="OAuth2Auth" icon="lock" href="/api/oauth2auth/flows">
+    Authorization Code, Device Authorization, Token Exchange, Resource Owner, and JWT flows.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="OktaDirectAuth" icon="bolt" href="/api/directauth/direct-auth-flow">
+    Native passwordless authentication using Okta's Direct Authentication API.
   </Card>
-</Columns>
+  <Card title="OktaIdxAuth" icon="sitemap" href="/api/idxauth/interaction-code-flow">
+    Advanced native authentication using Okta's Identity Engine IDX API.
+  </Card>
+</CardGroup>
 
-## Need inspiration?
+## Getting started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Create an Okta application">
+    Sign up for a free [Okta developer account](https://developer.okta.com/signup) and create a **Native App** in the Okta Admin Console.
+  </Step>
+  <Step title="Install the SDK">
+    Add `okta-mobile-swift` to your project using Swift Package Manager or CocoaPods. See [Installation](/installation) for details.
+  </Step>
+  <Step title="Configure your client">
+    Create an `Okta.plist` file with your issuer URL, client ID, redirect URI, and scopes.
+  </Step>
+  <Step title="Authenticate your user">
+    Call `BrowserSignin.signIn(from:)` to launch a secure web-based sign-in session and receive a token.
+  </Step>
+</Steps>
+
+<Note>
+  The SDK supports iOS 15+, macOS 12+, tvOS 15+, watchOS 8+, and visionOS 1.0+. See [Platform Support](/guides/platform-support) for full compatibility details.
+</Note>

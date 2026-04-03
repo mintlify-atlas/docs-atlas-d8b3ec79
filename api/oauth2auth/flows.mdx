@@ -1,0 +1,483 @@
+---
+title: "OAuth2Auth Flows"
+description: "API reference for OAuth2Auth authentication flows."
+---
+
+The `OAuth2Auth` library provides several authentication flow implementations that cover the most common OAuth2 and OIDC grant types. All flows conform to the `AuthenticationFlow` protocol and are implemented as Swift `actor` types for safe concurrent use.
+
+---
+
+## AuthorizationCodeFlow
+
+Implements the OAuth2 Authorization Code Flow with PKCE. The user signs in through a browser, which redirects back to the app with an authorization code that is exchanged for tokens.
+
+```swift
+public actor AuthorizationCodeFlow: AuthenticationFlow
+```
+
+### Initializers
+
+```swift
+// From individual values
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    redirectUri: URL,
+    logoutRedirectUri: URL? = nil,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+
+// From an existing OAuth2Client (throws if redirectUri is missing)
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+) throws
+```
+
+### Key Methods
+
+#### `start(with:) -> URL`
+
+Generates the authorization URL to open in a browser. Stores session state internally.
+
+```swift
+public func start(with context: Context = .init()) async throws -> URL
+```
+
+<ParamField path="context" type="AuthorizationCodeFlow.Context">
+  Optional context to customize the authorization request (PKCE, nonce, state, ACR values, login hint, prompt behavior).
+</ParamField>
+
+**Returns:** The authorization URL to present to the user in a browser.
+
+#### `resume(with:) -> Token`
+
+Completes the flow by exchanging the redirect URI (containing the authorization code) for tokens.
+
+```swift
+public func resume(with url: URL) async throws -> Token
+```
+
+<ParamField path="url" type="URL" required>
+  The redirect URI returned by the browser after the user authenticates.
+</ParamField>
+
+**Returns:** The `Token` for the authenticated user.
+
+### Context
+
+`AuthorizationCodeFlow.Context` customizes the authorization request:
+
+```swift
+public struct Context: Sendable, AuthenticationContext, IDTokenValidatorContext {
+    public let pkce: PKCE?
+    public let nonce: String?
+    public var state: String
+    public var maxAge: TimeInterval?
+    public var acrValues: [String]?
+    public var loginHint: String?
+    public var prompt: Prompt?
+    public var additionalParameters: [String: any APIRequestArgument]?
+    public internal(set) var authenticationURL: URL?
+
+    public init(
+        state: String? = nil,
+        maxAge: TimeInterval? = nil,
+        acrValues: ClaimCollection<[String]?> = nil,
+        additionalParameters: [String: any APIRequestArgument]? = nil
+    )
+}
+```
+
+### Prompt
+
+Controls how the authorization server prompts the user:
+
+```swift
+public enum Prompt: String, Sendable {
+    case none            // Silent sign-in if session exists
+    case consent         // Always show consent dialog
+    case login           // Always prompt for credentials
+    case loginAndConsent // Prompt for credentials and consent
+}
+```
+
+### Full Example
+
+```swift
+let flow = AuthorizationCodeFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access email profile",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+
+// Open this URL in a browser
+let authorizeURL = try await flow.start()
+
+// After the browser redirects back, resume with the redirect URI
+let token = try await flow.resume(with: redirectURI)
+let credential = try Credential.store(token)
+```
+
+---
+
+## DeviceAuthorizationFlow
+
+Implements the OAuth2 Device Authorization Grant (RFC 8628). Designed for devices with limited input capability (TVs, CLI tools, etc.).
+
+```swift
+public actor DeviceAuthorizationFlow: AuthenticationFlow
+```
+
+### Initializers
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+### Key Methods
+
+#### `start(with:) -> Verification`
+
+Initiates the device authorization request, returning the user code and verification URI to display.
+
+```swift
+public func start(with context: Context = .init()) async throws -> Verification
+```
+
+**Returns:** A `Verification` value containing the code and URL to show to the user.
+
+#### `resume() -> Token`
+
+Polls the authorization server until the user completes authorization on another device, then exchanges for a token.
+
+```swift
+public func resume() async throws -> Token
+```
+
+**Returns:** The `Token` for the authenticated user.
+
+### Verification
+
+```swift
+public struct Verification: Sendable, Decodable, Equatable, Expires {
+    /// Short code to display to the user.
+    public let userCode: String
+
+    /// URL the user should visit to authorize.
+    public let verificationUri: URL
+
+    /// Convenience URL combining verificationUri and userCode.
+    public let verificationUriComplete: URL?
+
+    /// Expiration duration in seconds.
+    public let expiresIn: TimeInterval
+
+    /// Date this verification was issued.
+    public let issuedAt: Date?
+}
+```
+
+### Full Example
+
+```swift
+let flow = DeviceAuthorizationFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access"
+)
+
+let verification = try await flow.start()
+
+// Present to the user:
+print("Visit: \(verification.verificationUri)")
+print("Enter code: \(verification.userCode)")
+
+// Poll for completion
+let token = try await flow.resume()
+```
+
+---
+
+## TokenExchangeFlow
+
+Implements the OAuth2 Token Exchange grant (RFC 8693), allowing one or more existing tokens to be exchanged for a new token. Commonly used in Native SSO scenarios.
+
+```swift
+public actor TokenExchangeFlow: AuthenticationFlow
+```
+
+### Initializers
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+### Key Methods
+
+#### `start(with:context:) -> Token`
+
+Performs the token exchange.
+
+```swift
+public func start(
+    with tokens: [TokenType],
+    context: Context = .init()
+) async throws -> Token
+```
+
+<ParamField path="tokens" type="[TokenType]" required>
+  One or more `TokenType` values representing the tokens to exchange. Must not be empty.
+</ParamField>
+
+**Returns:** The new `Token` issued in exchange.
+
+### Audience
+
+```swift
+public enum Audience: Sendable {
+    case `default`        // "api://default"
+    case custom(String)
+}
+```
+
+### Full Example
+
+```swift
+let flow = TokenExchangeFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access"
+)
+
+let token = try await flow.start(with: [
+    .actor(type: .deviceSecret, value: credential.token.deviceSecret!),
+    .subject(type: .idToken, value: credential.token.idToken!.rawValue)
+])
+```
+
+---
+
+## ResourceOwnerFlow
+
+Implements the OAuth2 Resource Owner Password Credentials (ROPC) grant. The user's username and password are sent directly to the token endpoint.
+
+> **Important:** ROPC does not support MFA and is not recommended for production applications. Use `DirectAuthenticationFlow` from the OktaDirectAuth library instead.
+
+```swift
+public actor ResourceOwnerFlow: AuthenticationFlow
+```
+
+### Initializers
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+### Key Methods
+
+#### `start(username:password:context:) -> Token`
+
+Authenticates the user directly using their username and password.
+
+```swift
+public func start(
+    username: String,
+    password: String,
+    context: Context = .init()
+) async throws -> Token
+```
+
+<ParamField path="username" type="String" required>
+  The user's username or email address.
+</ParamField>
+
+<ParamField path="password" type="String" required>
+  The user's password.
+</ParamField>
+
+<ParamField path="context" type="StandardAuthenticationContext">
+  Optional context to customize the request.
+</ParamField>
+
+**Returns:** The `Token` for the authenticated user.
+
+### Full Example
+
+```swift
+let flow = ResourceOwnerFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access"
+)
+
+let token = try await flow.start(username: "jane@example.com", password: "SuperSecret")
+```
+
+---
+
+## JWTAuthorizationFlow
+
+Implements the JWT Bearer Authorization Grant, authenticating users by presenting a signed JWT assertion.
+
+```swift
+public actor JWTAuthorizationFlow: AuthenticationFlow
+```
+
+### Initializers
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+### Key Methods
+
+#### `start(with:context:) -> Token`
+
+Authenticates using a signed JWT assertion.
+
+```swift
+public func start(
+    with assertion: JWT,
+    context: Context = .init()
+) async throws -> Token
+```
+
+<ParamField path="assertion" type="JWT" required>
+  A `JWT` instance representing the signed bearer assertion.
+</ParamField>
+
+**Returns:** The `Token` issued in response to the assertion.
+
+### Full Example
+
+```swift
+let flow = JWTAuthorizationFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access"
+)
+
+let assertion = try JWT(mySignedJWTString)
+let token = try await flow.start(with: assertion)
+```
+
+---
+
+## SessionTokenFlow
+
+Exchanges a classic Okta session token (from the Okta Authentication API) for OAuth2 tokens. Available on Apple platforms with UIKit or AppKit.
+
+```swift
+public actor SessionTokenFlow: AuthenticationFlow
+```
+
+> This flow is intended for use with the classic Okta native authentication library. For Okta Identity Engine (OIE), use `InteractionCodeFlow` instead.
+
+### Initializers
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    redirectUri: URL,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+) throws
+
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+) throws
+```
+
+### Key Methods
+
+#### `start(with:context:) -> Token`
+
+Exchanges a session token for OAuth2 tokens.
+
+```swift
+public func start(
+    with sessionToken: String,
+    context: Context = .init()
+) async throws -> Token
+```
+
+<ParamField path="sessionToken" type="String" required>
+  The session token obtained from the Okta Authentication API.
+</ParamField>
+
+**Returns:** The `Token` created as a result of the exchange.
+
+### Full Example
+
+```swift
+let flow = try SessionTokenFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+
+let token = try await flow.start(with: sessionToken)
+```
+
+---
+
+## OAuth2Client Convenience Extensions
+
+Each flow can also be created from an existing `OAuth2Client` instance:
+
+```swift
+let client = OAuth2Client(issuerURL: issuerURL, clientId: clientId, scope: scope, redirectUri: redirectUri)
+
+let authCodeFlow   = try client.authorizationCodeFlow()
+let deviceFlow     = client.deviceAuthorizationFlow()
+let tokenExchange  = client.tokenExchangeFlow()
+let resourceOwner  = client.resourceOwnerFlow()
+let jwtFlow        = client.jwtAuthorizationFlow()
+let sessionToken   = try client.sessionTokenFlow()
+```

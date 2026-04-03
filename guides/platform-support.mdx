@@ -1,0 +1,95 @@
+---
+title: "Platform Support"
+description: "Supported platforms, Swift versions, and compatibility policy."
+---
+
+This page describes which Apple platforms, Swift versions, and environments the Okta Mobile Swift SDK supports, along with the policies governing when support is added or removed.
+
+## Supported platforms
+
+All Apple platform targets are supported. The SDK aims to avoid dropping older OS versions unnecessarily.
+
+| Platform | Minimum supported | Best-effort |
+|---|---|---|
+| iOS | 15.0 | 13.0 |
+| tvOS | 15.0 | 13.0 |
+| watchOS | 8.0 | 7.0 |
+| visionOS | 1.0 | 1.0 |
+| macCatalyst | 15.0 | 13.0 |
+| macOS | 12.0 | 10.15 |
+
+**Minimum supported** means the SDK is tested and CI-verified on that version.
+
+**Best-effort** means the SDK compiles and is expected to run on that version, but it is not covered by automated testing. Issues on best-effort versions are investigated but may not be fixed if they require special-casing.
+
+<Note>
+Older OS versions are supported on a best-effort basis. Unless there are API limitations that prevent the SDK from working on an older OS, the minimum requirements will not be raised.
+</Note>
+
+### Apple platform version policy
+
+Only the last four major platform versions are officially supported. When a new major OS is released, the oldest supported version may be dropped in a **minor** release — this is not considered a breaking change.
+
+For macOS, each yearly named release (Sonoma, Sequoia, etc.) counts as one major version for this policy, regardless of the actual version number.
+
+## Xcode
+
+Xcode 16.0 or later is required. The SDK tracks Apple's requirements for App Store submission: once a version of Xcode is no longer accepted for App Store submissions, support for it may be dropped in a minor release without a major version bump.
+
+## Swift
+
+| Tool | Version |
+|---|---|
+| Swift language | 5.10 or later |
+| Swift Toolchain | 6.0 or later |
+
+The SDK is designed for Swift 6 and fully supports **Strict Concurrency**. Swift 5.10 compatibility is maintained but requires the Swift 6 toolchain.
+
+Once a Swift 5 minor version becomes unsupported upstream, dropping support for it is not considered a breaking change and may be done in a minor release.
+
+### Swift 6 and Strict Concurrency
+
+All public types in `AuthFoundation` and related libraries conform to `Sendable` where appropriate. You can enable strict concurrency checking in your own module without encountering warnings from the SDK:
+
+```swift
+// In your Package.swift — safe to enable with the Okta Mobile Swift SDK
+.swiftSettings([
+    .enableExperimentalFeature("StrictConcurrency")
+])
+```
+
+## Linux (experimental)
+
+The SDK is tested against Ubuntu 24.04 to maintain Linux compatibility, but Linux support is experimental and not officially supported for production use.
+
+<Warning>
+Linux support is best-effort only. Breaking changes may affect Linux without a major version bump. Do not rely on Linux support for production applications at this time.
+</Warning>
+
+Only Swift 6.0 and above is supported on Linux.
+
+### Linux feature limitations
+
+Several SDK features are unavailable on Linux:
+
+| Feature | Status | Notes |
+|---|---|---|
+| Keychain token storage | Not available | Tokens are stored in `UserDefaults` without encryption |
+| Browser authentication | Not available | `BrowserSignin` only targets Apple platforms |
+| JWT signature validation | Not available | Linux-compatible crypto libraries have not been integrated |
+| PKCE | Not available | PKCE key and signature generation is not implemented on Linux |
+
+For applications deployed on Linux, treat token storage as unencrypted and do not rely on `BrowserSignin` or JWT signature verification.
+
+## SDK versioning
+
+The Okta Mobile Swift SDK uses [semantic versioning](https://semver.org):
+
+| Version | Status |
+|---|---|
+| 1.8.3 | Retiring — critical fixes only |
+| 2.x | Stable |
+
+Dropping support for an Xcode version, Swift minor version, or OS version is **not** considered a breaking change and may occur in a minor release. All other public API removals or incompatible signature changes require a major version bump.
+
+The SDK follows [Okta's Library Version Policy](https://developer.okta.com/code/library-versions), which defines the support lifecycle for each major version.

@@ -1,0 +1,146 @@
+---
+title: "Migration Guide"
+description: "Migrate from legacy Okta iOS SDKs to the Okta Mobile Swift SDK."
+---
+
+This guide covers two migration paths:
+
+1. **1.x → 2.x** — breaking API changes in the Okta Client SDK for Swift itself.
+2. **Legacy SDKs → Okta Mobile Swift** — replacing `okta-oidc-ios`, `okta-ios-jwt`, and `okta-storage-swift`.
+
+## Migrating from Okta Client SDK 1.x to 2.x
+
+The 2.0 release introduces a number of breaking changes to public API names and function signatures. Xcode deprecation warnings guide most of the migration automatically, but several areas require manual updates.
+
+### Redirect URI handling
+
+<Warning>
+The `redirectUri` and `logoutRedirectUri` arguments have been removed from the `start` functions of all authentication flows. This is a breaking change.
+</Warning>
+
+In 1.x, redirect URIs were passed directly to `start(...)`:
+
+```swift
+// 1.x — no longer valid
+let token = try await flow.start(redirectUri: myRedirectUri)
+```
+
+In 2.x, redirect URIs belong to the `OAuth2Client` configuration and are set once at initialization:
+
+```swift
+// 2.x
+let flow = BrowserSignin(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scopes: "openid profile offline_access",
+    redirectUri: URL(string: "myapp://callback")!,
+    logoutRedirectUri: URL(string: "myapp://logout")!
+)
+
+let token = try await flow.signIn(from: window)
+```
+
+Alternatively, assign the redirect URIs to the `OAuth2Client` configuration directly before starting any flow.
+
+### Authentication Flow `Context` object
+
+<Warning>
+Session-level customizations that were previously passed as arguments to `start(...)` are now set on a `Context` object. This is a breaking change for flows that used `acr_values`, `maxAge`, `state`, or additional parameters.
+</Warning>
+
+Each authentication flow now exposes a `Context` type that encapsulates all per-session state and configuration. This allows a single flow instance to be started multiple times with different settings without side effects:
+
+```swift
+// 2.x — configure via Context
+var context = BrowserSignin.Context()
+context.acrValues = "urn:okta:loa:2fa:any"
+context.maxAge = 3600
+context.loginHint = "jane.doe@example.com"
+context.additionalParameters = ["display": "page"]
+
+let token = try await flow.signIn(from: window, context: context)
+```
+
+The `Context` object now supports:
+
+- `acr_values` (`acrValues`)
+- `max_age` (`maxAge`)
+- Custom `state`
+- `login_hint`, `display`, `prompt`
+- Arbitrary additional key/value parameters
+
+### `OktaOAuth2` renamed to `OAuth2Auth`
+
+<Warning>
+The `OktaOAuth2` library has been renamed to `OAuth2Auth`. Update your import statements and `Package.swift` or `Podfile` dependencies.
+</Warning>
+
+```swift
+// Before
+import OktaOAuth2
+
+// After
+import OAuth2Auth
+```
+
+The `Okta` prefix has been dropped because the underlying flows are standards-based OAuth 2.0 and should work with any compliant authorization server, not just Okta.
+
+### `OktaIdx` renamed to `OktaIdxAuth`
+
+<Warning>
+The `OktaIdx` library — previously hosted at `okta/okta-idx-swift` — has been merged into the `okta-mobile-swift` monorepo and renamed to `OktaIdxAuth`.
+</Warning>
+
+Update import statements and your dependency declarations:
+
+```swift
+// Before
+import OktaIdx
+
+// After
+import OktaIdxAuth
+```
+
+The library version has been reset to align with the rest of the SDK. If you were on `okta-idx-swift` 3.x, move to the `OktaIdxAuth` version shipped in the current `okta-mobile-swift` release.
+
+## Migrating from legacy SDKs
+
+The Okta Mobile Swift SDK is the intended long-term replacement for the following legacy libraries:
+
+| Legacy SDK | Replacement |
+|---|---|
+| `okta-oidc-ios` | `BrowserSignin`, `OAuth2Auth` |
+| `okta-ios-jwt` | `AuthFoundation` (`JWT` type) |
+| `okta-storage-swift` | `AuthFoundation` (`Credential` + `Keychain`) |
+
+Legacy SDKs receive only critical security and bug fixes. New feature development is exclusively in `okta-mobile-swift`.
+
+### Migrating stored tokens from `OktaOidc`
+
+If your app currently uses `okta-oidc-ios` and has tokens already stored on users' devices, use `SDKVersion.Migration.LegacyOIDC` to register the migration and then call `SDKVersion.migrateIfNeeded()` at app launch. This migrates tokens into the new `Credential` storage format without requiring users to sign in again:
+
+```swift
+import AuthFoundation
+
+func application(_ application: UIApplication,
+                 didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    // Register the legacy OIDC migration using your Okta.plist configuration
+    try? SDKVersion.Migration.LegacyOIDC.register()
+
+    // Run all registered migrations
+    do {
+        try SDKVersion.migrateIfNeeded()
+    } catch {
+        // Log the error; users will need to sign in again if migration fails
+        print("Token migration failed: \(error)")
+    }
+
+    return true
+}
+```
+
+`Migration.LegacyOIDC` reads tokens stored by `OktaOidc`, converts them to `Token` objects, and writes them into the new `Credential` keychain format. After migration, the old items are removed.
+
+<Note>
+Call `SDKVersion.migrateIfNeeded()` early in your app launch sequence, before any call to `Credential.default` or `Credential.store(_:)`. Migration is idempotent — calling it more than once is safe.
+</Note>

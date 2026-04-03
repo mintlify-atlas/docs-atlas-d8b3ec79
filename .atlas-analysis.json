@@ -1,0 +1,118 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Okta Mobile Swift SDK",
+  "projectDescription": "A modular Swift SDK for authenticating users on Apple platforms using OAuth 2.0 and OpenID Connect, with support for browser-based, direct, and identity engine authentication flows.",
+  "theme": "luma",
+  "primaryColor": "#848c8e",
+  "lightColor": "#11161e",
+  "darkColor": "#cfd0d2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Authentication Flows",
+            "pages": [
+              "flows/browser-signin",
+              "flows/authorization-code",
+              "flows/device-authorization",
+              "flows/direct-auth",
+              "flows/token-exchange",
+              "flows/idx-interaction-code",
+              "flows/resource-owner"
+            ]
+          },
+          {
+            "group": "Credential Management",
+            "pages": [
+              "credentials/overview",
+              "credentials/storing-tokens",
+              "credentials/multi-user",
+              "credentials/authorizing-requests"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/jwt-and-claims",
+              "guides/security-keychain",
+              "guides/customizing-network",
+              "guides/migration",
+              "guides/platform-support"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "AuthFoundation",
+            "pages": [
+              "api/authfoundation/credential",
+              "api/authfoundation/token",
+              "api/authfoundation/oauth2-client",
+              "api/authfoundation/jwt"
+            ]
+          },
+          {
+            "group": "Authentication Libraries",
+            "pages": [
+              "api/oauth2auth/flows",
+              "api/browsersignin/browser-signin",
+              "api/directauth/direct-auth-flow",
+              "api/idxauth/interaction-code-flow"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Browser-based OIDC sign-in via BrowserSignin (ASWebAuthenticationSession)",
+    "Authorization Code Flow with PKCE",
+    "Device Authorization Grant for headless/TV devices",
+    "Direct Authentication (OktaDirectAuth) for native passwordless flows",
+    "Okta Identity Engine IDX API support via OktaIdxAuth",
+    "Native SSO / Token Exchange Flow",
+    "Secure token storage in iOS Keychain",
+    "Multi-user credential management with tags",
+    "Automatic token refresh and rate-limit retry",
+    "Swift 6 strict concurrency support",
+    "JWT parsing, validation, and claims inspection",
+    "URLSession request authorization convenience"
+  ],
+  "publicApiSurface": [
+    "BrowserSignin.signIn(from:)",
+    "AuthorizationCodeFlow",
+    "DeviceAuthorizationFlow",
+    "TokenExchangeFlow",
+    "ResourceOwnerFlow",
+    "JWTAuthorizationFlow",
+    "DirectAuthenticationFlow",
+    "InteractionCodeFlow",
+    "Credential.store(_:tags:security:)",
+    "Credential.default",
+    "Credential.with(id:)",
+    "Credential.find(where:)",
+    "Credential.authorize(_:)",
+    "Credential.refreshIfNeeded()",
+    "OAuth2Client",
+    "Token",
+    "JWT",
+    "JWK / JWKS",
+    "Keychain",
+    "APIClient / APIClientDelegate",
+    "APIRetry",
+    "SDKVersion.Migration"
+  ]
+}

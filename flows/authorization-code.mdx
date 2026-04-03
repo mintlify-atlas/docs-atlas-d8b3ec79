@@ -1,0 +1,258 @@
+---
+title: "Authorization Code Flow"
+description: "Manual OAuth 2.0 Authorization Code Flow with PKCE for custom browser handling and redirect management."
+---
+
+`AuthorizationCodeFlow` is the foundation underlying `BrowserSignin`, exposed here for cases where you need direct control over URL generation, browser selection, or redirect handling. This is the right choice when:
+
+- You are managing your own browser instance (e.g. `SFSafariViewController`, a custom `WKWebView`, or a third-party browser library).
+- You need to intercept and modify the authorization URL before presenting it.
+- You are building a server-side or CLI tool where `BrowserSignin` is unavailable.
+
+For most iOS/macOS app use cases, prefer [`BrowserSignin`](/flows/browser-signin), which automates the steps below.
+
+## Library
+
+```swift
+import OAuth2Auth
+```
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = AuthorizationCodeFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+```
+
+An optional `logoutRedirectUri` and `additionalParameters` dictionary can also be supplied:
+
+```swift
+let flow = AuthorizationCodeFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    redirectUri: URL(string: "com.example.app:/callback")!,
+    logoutRedirectUri: URL(string: "com.example.app:/logout")!,
+    additionalParameters: ["custom_param": "value"]
+)
+```
+
+### From an existing OAuth2Client
+
+```swift
+let client = OAuth2Client(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+let flow = try AuthorizationCodeFlow(client: client)
+```
+
+Or via the `OAuth2Client` convenience method:
+
+```swift
+let flow = try client.authorizationCodeFlow()
+```
+
+<Note>
+`AuthorizationCodeFlow` requires a `redirectUri` in the client configuration. Initializing without one throws `OAuth2Error.redirectUriRequired`.
+</Note>
+
+## Authentication flow
+
+<Steps>
+  <Step title="Start the flow to get the authorization URL">
+    Call `start(with:)` to fetch the OpenID configuration and compose the authorization URL. PKCE values and a random `state` parameter are generated automatically.
+
+    ```swift
+    let authorizeUrl = try await flow.start()
+    ```
+
+    Open this URL in a browser. The user will sign in at the Okta-hosted login page.
+  </Step>
+
+  <Step title="Present the URL to the user">
+    How you present the URL is up to you. Common approaches:
+
+    ```swift
+    // SFSafariViewController (iOS)
+    let safari = SFSafariViewController(url: authorizeUrl)
+    present(safari, animated: true)
+
+    // NSWorkspace (macOS)
+    NSWorkspace.shared.open(authorizeUrl)
+    ```
+  </Step>
+
+  <Step title="Handle the redirect and resume the flow">
+    When the browser redirects back to your app's redirect URI, pass that URL to `resume(with:)` to exchange the authorization code for tokens.
+
+    ```swift
+    // In your AppDelegate / SceneDelegate URL handler:
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        guard let url = URLContexts.first?.url else { return }
+        Task {
+            let token = try await flow.resume(with: url)
+            let credential = try Credential.store(token)
+        }
+    }
+    ```
+
+    `resume(with:)` validates the `state` parameter, verifies the PKCE code verifier, and exchanges the authorization code for access, refresh, and ID tokens.
+  </Step>
+
+  <Step title="Store the token">
+    Store the returned `Token` using `Credential.store(_:)`. See [Credential Management](/credentials/overview) for details.
+
+    ```swift
+    let credential = try Credential.store(token)
+    ```
+  </Step>
+</Steps>
+
+### Complete async/await example
+
+```swift
+import OAuth2Auth
+
+func signIn() async throws {
+    let flow = AuthorizationCodeFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access",
+        redirectUri: URL(string: "com.example.app:/callback")!
+    )
+
+    // Step 1: Get the authorization URL
+    let authorizeUrl = try await flow.start()
+
+    // Step 2: Open in browser (platform-specific)
+    openBrowser(url: authorizeUrl)
+
+    // Step 3: Wait for redirect (your mechanism of choice)
+    let redirectURL: URL = try await waitForRedirect()
+
+    // Step 4: Exchange for token
+    let token = try await flow.resume(with: redirectURL)
+
+    // Step 5: Store
+    let credential = try Credential.store(token)
+}
+```
+
+### Completion block variant
+
+```swift
+flow.start { result in
+    switch result {
+    case .success(let url):
+        openBrowser(url: url)
+    case .failure(let error):
+        print("Failed to start: \(error)")
+    }
+}
+
+// Later, when the redirect arrives:
+flow.resume(with: redirectURL) { result in
+    switch result {
+    case .success(let token):
+        try? Credential.store(token)
+    case .failure(let error):
+        print("Token exchange failed: \(error)")
+    }
+}
+```
+
+## Context customization
+
+Pass an `AuthorizationCodeFlow.Context` to `start(with:)` to customize the authorization request:
+
+```swift
+var context = AuthorizationCodeFlow.Context()
+context.loginHint = "jane.doe@example.com"
+context.prompt = .login
+context.maxAge = 3600
+context.acrValues = ["urn:okta:loa:2fa:any"]
+context.display = "page"
+
+let authorizeUrl = try await flow.start(with: context)
+```
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `state` | `String` | CSRF state (auto-generated UUID by default) |
+| `loginHint` | `String?` | Pre-fills the username in the Okta sign-in page |
+| `maxAge` | `TimeInterval?` | Rejects ID tokens older than this many seconds |
+| `acrValues` | `[String]?` | Authentication context class references |
+| `prompt` | `Prompt?` | Controls re-authentication behavior |
+| `display` | `String?` | Display hint passed to Social IdP |
+| `uiLocales` | `[String]?` | Preferred locales for the browser UI |
+| `additionalParameters` | `[String: any APIRequestArgument]?` | Extra query string parameters |
+
+### `Prompt` values
+
+| Value | Behavior |
+|-------|----------|
+| `.none` | Silent auth if session exists; prompt otherwise (default) |
+| `.login` | Always prompt for credentials |
+| `.consent` | Show consent dialog even if already granted |
+| `.loginAndConsent` | Always prompt for both credentials and consent |
+
+## Delegate pattern
+
+For event-driven architectures, conform to `AuthorizationCodeFlowDelegate`:
+
+```swift
+class MyAuthDelegate: AuthorizationCodeFlowDelegate {
+    func authenticationStarted<Flow: AuthorizationCodeFlow>(flow: Flow) {
+        print("Authentication started")
+    }
+
+    func authentication<Flow: AuthorizationCodeFlow>(flow: Flow, shouldAuthenticateUsing url: URL) {
+        // Open url in a browser
+        openBrowser(url: url)
+    }
+
+    func authentication<Flow: AuthorizationCodeFlow>(flow: Flow, customizeUrl urlComponents: inout URLComponents) {
+        // Optionally append query items before the URL is finalized
+        urlComponents.queryItems?.append(URLQueryItem(name: "my_param", value: "my_value"))
+    }
+
+    func authentication<Flow: AuthorizationCodeFlow>(flow: Flow, received token: Token) {
+        try? Credential.store(token)
+    }
+
+    func authenticationFinished<Flow: AuthorizationCodeFlow>(flow: Flow) {
+        print("Authentication finished")
+    }
+}
+
+let delegate = MyAuthDelegate()
+flow.add(delegate: delegate)
+
+// Start without awaiting — the delegate handles the URL
+flow.start()
+```
+
+## Resetting the flow
+
+If you need to restart authentication (e.g. after a cancellation), call `reset()`:
+
+```swift
+await flow.reset()
+```
+
+## Flow state
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `flow.isAuthenticating` | `Bool` | `true` while authentication is in progress |
+| `flow.context` | `Context?` | The current session context including `state` and `pkce` |
+| `flow.client` | `OAuth2Client` | The underlying OAuth2 client |

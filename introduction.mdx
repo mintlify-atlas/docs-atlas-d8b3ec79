@@ -1,0 +1,85 @@
+---
+title: "Introduction"
+description: "The Okta Mobile Swift SDK is a modular collection of Swift libraries for OAuth 2.0 and OIDC authentication on Apple platforms."
+---
+
+## What is the Okta Mobile Swift SDK?
+
+The Okta Mobile Swift SDK is a modular ecosystem of Swift libraries that enable client applications to authenticate users, manage tokens, and integrate with Okta's identity platform across Apple platforms. Each library builds on a common foundation, so you can include only the components your app needs.
+
+The SDK is designed around three principles: **security by default**, a strong **developer experience**, and deep **customizability** of its core capabilities.
+
+## Architecture
+
+The SDK is composed of several libraries with explicit dependencies. `AuthFoundation` is the shared base; all other libraries build on top of it.
+
+```mermaid
+graph BT
+  AuthFoundation --> OAuth2Auth
+  AuthFoundation --> OktaDirectAuth
+  AuthFoundation --> OktaIdxAuth
+  OAuth2Auth --> BrowserSignin
+```
+
+## Library overview
+
+| Library | Description |
+| --- | --- |
+| `AuthFoundation` | Common classes for managing credentials and tokens. The foundation all other libraries build upon. |
+| `OAuth2Auth` | OAuth 2.0 authentication capabilities, including Authorization Code, Device Authorization, Token Exchange, and Resource Owner flows. |
+| `BrowserSignin` | Authenticate users with web-based OIDC flows using `ASWebAuthenticationSession`. Depends on `OAuth2Auth`. |
+| `OktaDirectAuth` | Native browserless authentication using Okta's Direct Authentication API. |
+| `OktaIdxAuth` | Native authentication using Okta's Identity Engine (IDX) interaction code flow. |
+
+## Key features
+
+| Feature |
+| --- |
+| Simple OIDC web-based sign in |
+| Credential management (secure storage, retrieval, etc.) |
+| Multi-user token handling (store and use tokens for multiple users, scopes, etc.) |
+| Authorization Code Flow |
+| Native SSO / Token Exchange Flow |
+| Device Authorization Grant Flow |
+| JWT Authorization Grant Flow |
+| Resource Owner Flow |
+| Okta's DirectAuth Flow |
+| Okta's IDX InteractionCode Flow |
+| Simplified JWT parsing and handling |
+| Streamlined authorization of URLSession requests using credential tokens |
+| Many extension points for customizability, monitoring, and tracking |
+
+## Supported platforms
+
+| Platform | Minimum supported | Best-effort |
+| --- | --- | --- |
+| iOS | 15.0 | 13.0 |
+| tvOS | 15.0 | 13.0 |
+| watchOS | 8.0 | 7.0 |
+| visionOS | 1.0 | 1.0 |
+| macCatalyst | 15.0 | 13.0 |
+| macOS | 12.0 | 10.15 |
+
+<Info>
+  Older OS versions are supported in a best-effort manner. The minimum requirements will not change unless there are API limitations that prevent the SDK from functioning on those versions.
+</Info>
+
+## Release status
+
+| Version | Status |
+| --- | --- |
+| 1.8.3 | Retiring |
+| 2.x | Stable |
+
+The SDK uses semantic versioning and follows Okta's Library Version Policy. The latest release is always available on the [GitHub releases page](https://github.com/okta/okta-mobile-swift/releases).
+
+## Next steps
+
+<Columns cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Get a working authenticated app in minutes using BrowserSignin.
+  </Card>
+  <Card title="Installation" icon="package" href="/installation">
+    Add the SDK to your project via Swift Package Manager or CocoaPods.
+  </Card>
+</Columns>

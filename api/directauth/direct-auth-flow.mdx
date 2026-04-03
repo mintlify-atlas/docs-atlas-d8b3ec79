@@ -1,0 +1,383 @@
+---
+title: "DirectAuthenticationFlow"
+description: "API reference for OktaDirectAuth."
+---
+
+`DirectAuthenticationFlow` implements the Okta Direct Authentication API, enabling fully native sign-in workflows with MFA support—without presenting a browser. It supports passwordless authentication by letting you choose which primary and secondary factors to use.
+
+```swift
+public actor DirectAuthenticationFlow: AuthenticationFlow
+```
+
+---
+
+## Initializers
+
+### `init(issuerURL:clientId:scope:supportedGrants:additionalParameters:)`
+
+Convenience initializer from individual credential values.
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    supportedGrants grantTypes: [GrantType] = .directAuth,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+<ParamField path="issuerURL" type="URL" required>
+  The Okta org issuer URL.
+</ParamField>
+
+<ParamField path="clientId" type="String" required>
+  The OAuth2 client ID.
+</ParamField>
+
+<ParamField path="scope" type="ClaimCollection<[String]>" required>
+  The OAuth2 scopes to request (e.g. `"openid offline_access"`).
+</ParamField>
+
+<ParamField path="supportedGrants" type="[GrantType]">
+  The grant types this application is configured to use. Defaults to `.directAuth`.
+</ParamField>
+
+<ParamField path="additionalParameters" type="[String: any APIRequestArgument]?">
+  Optional extra parameters added to all requests from this flow.
+</ParamField>
+
+---
+
+### `init(client:supportedGrants:additionalParameters:)`
+
+Initializer from a pre-built `OAuth2Client`.
+
+```swift
+public init(
+    client: OAuth2Client,
+    supportedGrants grantTypes: [GrantType] = .directAuth,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+---
+
+## Methods
+
+### `start(_:with:context:) -> Status`
+
+Begins user authentication with a login hint and a primary factor.
+
+```swift
+public func start(
+    _ loginHint: String,
+    with factor: PrimaryFactor,
+    context: Context = .init()
+) async throws -> DirectAuthenticationFlow.Status
+```
+
+<ParamField path="loginHint" type="String" required>
+  The user's identifier, typically their email or username.
+</ParamField>
+
+<ParamField path="factor" type="PrimaryFactor" required>
+  The primary authentication factor to use (see `PrimaryFactor` below).
+</ParamField>
+
+<ParamField path="context" type="Context">
+  Optional context to customize the sign-in flow (ACR values, intent).
+</ParamField>
+
+**Returns:** A `Status` value indicating the outcome of this step.
+
+---
+
+### `resume(with:) -> Status` (SecondaryFactor)
+
+Resumes authentication when a secondary factor is required (called when `.mfaRequired` is returned).
+
+```swift
+public func resume(with factor: SecondaryFactor) async throws -> DirectAuthenticationFlow.Status
+```
+
+<ParamField path="factor" type="SecondaryFactor" required>
+  The secondary factor response to provide (see `SecondaryFactor` below).
+</ParamField>
+
+---
+
+### `resume(with:) -> Status` (ContinuationFactor)
+
+Continues authentication of a factor that requires an additional step (called when `.continuation` is returned).
+
+```swift
+public func resume(with factor: ContinuationFactor) async throws -> DirectAuthenticationFlow.Status
+```
+
+<ParamField path="factor" type="ContinuationFactor" required>
+  The continuation response (see `ContinuationFactor` below).
+</ParamField>
+
+---
+
+### `reset()`
+
+Resets the authentication session, clearing all state so the flow can be restarted.
+
+```swift
+public func reset()
+```
+
+---
+
+## Status
+
+The result type returned from `start` and `resume` calls.
+
+```swift
+public enum Status: Sendable, Equatable {
+    /// Authentication completed successfully. The associated token is the result.
+    case success(_ token: Token)
+
+    /// The current factor requires an additional continuation step before it can complete.
+    case continuation(_ type: ContinuationType)
+
+    /// A secondary factor must be provided to complete authentication.
+    case mfaRequired(_ context: MFAContext)
+}
+```
+
+### Handling Status
+
+```swift
+let status = try await flow.start("jane@example.com", with: .password("SuperSecret"))
+
+switch status {
+case .success(let token):
+    let credential = try Credential.store(token)
+
+case .mfaRequired(let mfaContext):
+    // Prompt the user for their OTP code, then:
+    let newStatus = try await flow.resume(with: .otp(code: userEnteredCode))
+
+case .continuation(let type):
+    // Handle continuation (e.g. WebAuthn challenge, OOB transfer)
+    break
+}
+```
+
+---
+
+## PrimaryFactor
+
+The primary authentication factor passed to `start(_:with:context:)`.
+
+```swift
+public enum PrimaryFactor: Sendable, Equatable {
+    /// Authenticate with the user's password.
+    case password(String)
+
+    /// Authenticate with a TOTP/OTP code (e.g. from Google Authenticator).
+    case otp(code: String)
+
+    /// Authenticate out-of-band via Okta Verify push notification.
+    case oob(channel: OOBChannel = .push)
+
+    /// Authenticate using a WebAuthn passkey/authenticator.
+    case webAuthn
+}
+```
+
+**Examples:**
+
+```swift
+// Password
+try await flow.start("jane@example.com", with: .password("SuperSecret"))
+
+// OTP code
+try await flow.start("jane@example.com", with: .otp(code: "123456"))
+
+// Okta Verify push
+try await flow.start("jane@example.com", with: .oob(channel: .push))
+
+// WebAuthn
+try await flow.start("jane@example.com", with: .webAuthn)
+```
+
+---
+
+## SecondaryFactor
+
+The secondary (MFA) factor passed to `resume(with:)` when `Status.mfaRequired` is returned.
+
+```swift
+public enum SecondaryFactor: Sendable, Equatable {
+    /// Respond with a TOTP/OTP code.
+    case otp(code: String)
+
+    /// Respond with an OOB push channel.
+    case oob(channel: OOBChannel)
+
+    /// Respond with a WebAuthn assertion.
+    case webAuthn
+}
+```
+
+---
+
+## ContinuationFactor
+
+Used with `resume(with:)` when `Status.continuation` is returned and the current factor needs an additional response.
+
+```swift
+public enum ContinuationFactor: Sendable, Equatable {
+    /// Continue an OOB binding transfer (e.g. Okta Verify number challenge).
+    case transfer
+
+    /// Provide a code received through a secondary channel (e.g. SMS OTP).
+    case prompt(code: String)
+
+    /// Respond to a WebAuthn challenge with the authenticator assertion.
+    case webAuthn(response: WebAuthn.AuthenticatorAssertionResponse)
+}
+```
+
+---
+
+## OOBChannel
+
+Specifies the out-of-band delivery channel for push-based factors.
+
+```swift
+public enum OOBChannel: String, Sendable, Codable, Equatable {
+    case push   // Okta Verify push notification
+    case sms    // SMS phone verification code
+    case voice  // Voice call verification code
+}
+```
+
+---
+
+## MFAContext
+
+Contains server state linking a secondary factor challenge to the current authentication session.
+
+```swift
+public struct MFAContext: Sendable, Equatable {
+    /// The grant types the server will accept for MFA challenge responses.
+    public let supportedChallengeTypes: [GrantType]?
+}
+```
+
+---
+
+## ContinuationType
+
+Describes which kind of continuation is required.
+
+```swift
+public enum ContinuationType: Sendable, Equatable {
+    /// A WebAuthn challenge has been issued; use `.webAuthn(response:)` to respond.
+    case webAuthn(_ context: WebAuthnContext)
+
+    /// An OOB binding transfer is in progress; display `code` to the user and call `.transfer`.
+    case transfer(_ context: BindingContext, code: String)
+
+    /// A secondary channel (e.g. SMS) will deliver a code; prompt the user and call `.prompt(code:)`.
+    case prompt(_ context: BindingContext)
+}
+```
+
+---
+
+## Context
+
+Optional flow context to customize sign-in behavior.
+
+```swift
+public struct Context: AuthenticationContext, Sendable, Equatable {
+    /// Optional ACR values to request.
+    public var acrValues: [String]?
+
+    /// The intent of the authentication (`.signIn` or `.recovery`).
+    public var intent: Intent
+
+    public init(
+        acrValues: ClaimCollection<[String]?> = nil,
+        intent: Intent = .signIn
+    )
+}
+```
+
+---
+
+## Intent
+
+Distinguishes between sign-in and account recovery flows.
+
+```swift
+public enum Intent: String, Sendable, Codable, Equatable {
+    /// Standard sign-in.
+    case signIn
+
+    /// Password reset or factor recovery.
+    case recovery
+}
+```
+
+---
+
+## DirectAuthenticationFlowDelegate
+
+Implement this protocol to receive callbacks during authentication.
+
+```swift
+public protocol DirectAuthenticationFlowDelegate: AuthenticationDelegate {
+    func authentication<Flow>(flow: Flow, received status: DirectAuthenticationFlow.Status)
+}
+```
+
+---
+
+## DirectAuthenticationFlowError
+
+```swift
+public enum DirectAuthenticationFlowError: Error {
+    /// OOB polling timed out.
+    case pollingTimeoutExceeded
+
+    /// A required binding code is missing.
+    case bindingCodeMissing
+
+    /// The continuation context supplied is invalid.
+    case invalidContinuationContext
+
+    /// `resume` was called before `start`.
+    case flowNotStarted
+
+    /// Concurrent operations put the flow in an inconsistent state.
+    case inconsistentContextState
+
+    /// Required arguments for the authenticator are missing.
+    case missingArguments(_ names: [String])
+
+    case network(error: APIClientError)
+    case oauth2(error: OAuth2Error)
+    case server(error: OAuth2ServerError)
+    case other(error: any Error)
+}
+```
+
+---
+
+## OAuth2Client Convenience
+
+```swift
+extension OAuth2Client {
+    public func directAuthenticationFlow(
+        supportedGrants grantTypes: [GrantType] = .directAuth,
+        additionalParameters: [String: String]? = nil
+    ) -> DirectAuthenticationFlow
+}
+```

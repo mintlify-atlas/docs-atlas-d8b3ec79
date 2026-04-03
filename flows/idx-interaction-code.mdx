@@ -1,0 +1,268 @@
+---
+title: "IDX Interaction Code Flow"
+description: "Build fully native sign-in UIs with dynamic, policy-driven authentication steps using the Okta Identity Engine."
+---
+
+`InteractionCodeFlow` is the most powerful authentication flow in the SDK. It connects directly to the **Okta Identity Engine (OIE)** via the IDX API, enabling you to build completely native authentication UIs that adapt to your Okta policy configuration—without ever showing a browser.
+
+**Use this flow when:**
+
+- You need a fully branded, native sign-in UI with no browser redirect.
+- Your org uses Okta Identity Engine with custom authentication policies.
+- You need to support self-service registration, authenticator enrollment, or step-up authentication in-app.
+- You need to handle multiple authenticator types (password, email magic link, WebAuthn/passkeys, SMS, Okta Verify) through your own UI.
+
+<Note>
+`InteractionCodeFlow` requires the **OktaIdxAuth** library and an org configured with **Okta Identity Engine**. Classic Okta orgs are not supported.
+</Note>
+
+## Library
+
+```swift
+import OktaIdxAuth
+```
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = try InteractionCodeFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+```
+
+<Note>
+A `redirectUri` is required for `InteractionCodeFlow`. It does not need to be an active URL for non-social-IdP flows, but must match a registered URI in your Okta app configuration.
+</Note>
+
+### From an existing OAuth2Client
+
+```swift
+let flow = try client.interactionCodeFlow()
+```
+
+## How the IDX flow works
+
+Unlike simple flows that complete in one or two steps, the IDX flow is a **multi-step, policy-driven loop**. Each call returns a `Response` object describing the available next steps (`Remediation` options). Your app inspects the response and drives the UI accordingly.
+
+```
+flow.start()
+  → Response (with remediations)
+      → user fills form / selects authenticator
+flow.resume(with: remediation)
+  → Response (next step)
+      → ...
+flow.resume(with: successResponse)
+  → Token
+```
+
+## Authentication flow
+
+<Steps>
+  <Step title="Start the flow">
+    Call `start()` to initiate interaction with Okta Identity Engine. The SDK performs an `interact` request and returns the initial `Response`.
+
+    ```swift
+    let response = try await flow.start()
+    ```
+  </Step>
+
+  <Step title="Inspect available remediations">
+    The `Response` object contains the list of available next steps. Inspect `response.remediations` to determine what UI to show:
+
+    ```swift
+    for remediation in response.remediations {
+        print("Available step: \(remediation.name) (\(remediation.type))")
+    }
+
+    // Check if login is already complete
+    if response.isLoginSuccessful {
+        let token = try await flow.resume(with: response)
+        let credential = try Credential.store(token)
+    }
+    ```
+
+    Common remediation types you may encounter:
+
+    | Remediation type | Description |
+    |-----------------|-------------|
+    | `.identify` | Prompt for username |
+    | `.challengeAuthenticator` | Prompt for a factor (password, OTP, etc.) |
+    | `.selectAuthenticatorAuthenticate` | Let the user choose an authenticator |
+    | `.enrollAuthenticator` | Enroll a new authenticator |
+    | `.enrollProfile` / `.selectEnrollProfile` | Self-service registration |
+    | `.redirectIdp` | Redirect to a Social IdP |
+    | `.skip` | Skip an optional step |
+  </Step>
+
+  <Step title="Fill remediation fields and proceed">
+    Each `Remediation` has `form` fields the user must fill in. Set `field.value` and call `resume(with:)`:
+
+    ```swift
+    // Example: submitting the identify (username) step
+    if let identifyRemediation = response.remediations[.identify] {
+        identifyRemediation["identifier"]?.value = "jane.doe@example.com"
+        identifyRemediation["rememberMe"]?.value = false
+
+        let nextResponse = try await flow.resume(with: identifyRemediation)
+        // Inspect nextResponse for the next step
+    }
+    ```
+
+    ```swift
+    // Example: submitting a password challenge
+    if let challengeRemediation = response.remediations[.challengeAuthenticator] {
+        challengeRemediation["credentials"]?["passcode"]?.value = "SuperSecret"
+
+        let nextResponse = try await flow.resume(with: challengeRemediation)
+    }
+    ```
+  </Step>
+
+  <Step title="Handle authenticator selection">
+    If multiple authenticators are available, let the user choose:
+
+    ```swift
+    if let selectRemediation = response.remediations[.selectAuthenticatorAuthenticate] {
+        // Show the list of authenticators to the user
+        let authenticators = selectRemediation.authenticators
+
+        // User selects one — set its value and proceed
+        selectRemediation["authenticator"]?.value = authenticators.first
+        let nextResponse = try await flow.resume(with: selectRemediation)
+    }
+    ```
+  </Step>
+
+  <Step title="Exchange the success response for a token">
+    When `response.isLoginSuccessful` is `true`, exchange the response for a `Token`:
+
+    ```swift
+    if response.isLoginSuccessful {
+        let token = try await flow.resume(with: response)
+        let credential = try Credential.store(token)
+    }
+    ```
+
+    See [Credential Management](/credentials/overview) for details on persisting tokens.
+  </Step>
+</Steps>
+
+### Minimal complete example
+
+```swift
+import OktaIdxAuth
+
+func signIn(username: String, password: String) async throws {
+    let flow = try InteractionCodeFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access",
+        redirectUri: URL(string: "com.example.app:/callback")!
+    )
+
+    var response = try await flow.start()
+
+    // Identify
+    if let identify = response.remediations[.identify] {
+        identify["identifier"]?.value = username
+        response = try await flow.resume(with: identify)
+    }
+
+    // Challenge password
+    if let challenge = response.remediations[.challengeAuthenticator] {
+        challenge["credentials"]?["passcode"]?.value = password
+        response = try await flow.resume(with: challenge)
+    }
+
+    // Exchange for token
+    guard response.isLoginSuccessful else {
+        throw AuthError.incomplete
+    }
+    let token = try await flow.resume(with: response)
+    let credential = try Credential.store(token)
+}
+```
+
+## Handling redirect-based authenticators
+
+Social IdP and some email magic-link authenticators redirect through the browser. When the app receives a redirect URI callback, resume the flow with it:
+
+```swift
+// In your AppDelegate / SceneDelegate URL handler
+func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    guard let url = URLContexts.first?.url else { return }
+    Task {
+        let redirectResult = try await flow.resume(with: url)
+        switch redirectResult {
+        case .success(let token):
+            let credential = try Credential.store(token)
+        case .interactionRequired(let response):
+            // More steps required — continue the flow
+            handleResponse(response)
+        }
+    }
+}
+```
+
+The `RedirectResult` enum has two cases:
+
+| Case | Description |
+|------|-------------|
+| `.success(Token)` | Authentication complete |
+| `.interactionRequired(Response)` | Additional remediation steps needed |
+
+## Resuming an existing session
+
+If the app is relaunched mid-flow (e.g. after an email magic link), call `resume()` without arguments to re-introspect the current state:
+
+```swift
+let response = try await flow.resume()
+```
+
+## Delegate pattern
+
+```swift
+class MyIDXDelegate: InteractionCodeFlowDelegate {
+    func authenticationStarted<Flow: InteractionCodeFlow>(flow: Flow) {}
+    func authenticationFinished<Flow: InteractionCodeFlow>(flow: Flow) {}
+
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received response: Response) {
+        // Update UI based on the new response
+    }
+
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received token: Token) {
+        try? Credential.store(token)
+    }
+
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received error: InteractionCodeFlowError) {
+        print("IDX error: \(error)")
+    }
+}
+
+flow.add(delegate: myDelegate)
+```
+
+## Response properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `response.remediations` | `[Remediation]` | Available next steps |
+| `response.isLoginSuccessful` | `Bool` | `true` when authentication is complete |
+| `response.messages` | `[Response.Message]` | Server-side messages (errors, warnings) |
+| `response.authenticators` | `[Authenticator]` | Authenticators involved in this step |
+| `response.canRestart` | `Bool` | Whether the flow can be restarted from scratch |
+
+## Error handling
+
+| Error | Cause |
+|-------|-------|
+| `InteractionCodeFlowError.authenticationIncomplete` | `resume(with: successResponse)` called on a non-success response |
+| `InteractionCodeFlowError.invalidFlow` | A remediation from a different flow instance was supplied |
+| `InteractionCodeFlowError.missingRequiredParameter(name:)` | A required form field was not filled |
+| `InteractionCodeFlowError.invalidParameter(name:)` | An invalid value was set for a form field |
+| `OAuth2Error.redirectUriRequired` | No `redirectUri` was provided to the initializer |

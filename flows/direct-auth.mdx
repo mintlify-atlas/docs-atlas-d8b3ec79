@@ -1,0 +1,265 @@
+---
+title: "Direct Authentication"
+description: "Native sign-in without a browser, with full MFA support, using the Okta Direct Authentication API."
+---
+
+`DirectAuthenticationFlow` enables fully native sign-in experiences without ever presenting a browser. It supports password-based login, OTP, Okta Verify push, WebAuthn, and SMS/voice phone factors—including multi-factor authentication (MFA) flows where the user must verify a secondary factor after entering their password.
+
+**Use this flow when:**
+
+- You want a native username/password UI without a browser redirect.
+- Your app needs to support MFA natively (OTP, push notifications, WebAuthn).
+- You need passwordless login (OTP-only or push-only primary factors).
+
+<Note>
+`DirectAuthenticationFlow` uses the **Okta Direct Authentication API**, which must be enabled for your Okta application. It is not a standard OAuth 2.0 flow and is only available in Swift at this time.
+</Note>
+
+## Library
+
+```swift
+import OktaDirectAuth
+```
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = DirectAuthenticationFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access"
+)
+```
+
+The optional `supportedGrants` parameter declares which grant types your client is configured to use (defaults to `.directAuth`):
+
+```swift
+let flow = DirectAuthenticationFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    supportedGrants: .directAuth
+)
+```
+
+### From Okta.plist
+
+```swift
+let flow = try DirectAuthenticationFlow()
+```
+
+### From an existing OAuth2Client
+
+```swift
+let flow = client.directAuthenticationFlow()
+```
+
+## Authentication flow
+
+### Step 1 — Start with a primary factor
+
+Call `start(_:with:)` with the user's login hint (username or email) and the primary authentication factor. The return value is a `Status` enum.
+
+```swift
+let status = try await flow.start("jane.doe@example.com", with: .password("SuperSecret"))
+```
+
+#### Available primary factors (`PrimaryFactor`)
+
+| Factor | Example |
+|--------|---------|
+| Password | `.password("SuperSecret")` |
+| TOTP / OTP code | `.otp(code: "123456")` |
+| Okta Verify push | `.oob(channel: .push)` |
+| WebAuthn | `.webAuthn` |
+
+### Step 2 — Handle the status
+
+`start(_:with:)` and `resume(with:)` both return a `DirectAuthenticationFlow.Status`:
+
+```swift
+switch status {
+case .success(let token):
+    // Authentication complete — store the token
+    let credential = try Credential.store(token)
+
+case .mfaRequired(let mfaContext):
+    // A secondary factor is required — see Step 3
+    print("MFA required. Supported types: \(mfaContext.supportedChallengeTypes ?? [])")
+
+case .continuation(let continuationType):
+    // The current factor needs an additional step — see Step 4
+    break
+}
+```
+
+### Step 3 — Supply a secondary factor (MFA)
+
+When `.mfaRequired` is returned, call `resume(with:)` with a `SecondaryFactor`:
+
+```swift
+// OTP second factor
+let newStatus = try await flow.resume(with: .otp(code: "654321"))
+
+// Okta Verify push second factor
+let newStatus = try await flow.resume(with: .oob(channel: .push))
+
+// WebAuthn second factor
+let newStatus = try await flow.resume(with: .webAuthn)
+```
+
+#### Available secondary factors (`SecondaryFactor`)
+
+| Factor | Example |
+|--------|---------|
+| TOTP / OTP code | `.otp(code: "654321")` |
+| Okta Verify push | `.oob(channel: .push)` |
+| SMS phone code | `.oob(channel: .sms)` |
+| Voice phone code | `.oob(channel: .voice)` |
+| WebAuthn | `.webAuthn` |
+
+### Step 4 — Handle continuation steps
+
+Some authenticators cannot complete in a single round-trip. When `.continuation` is returned, inspect the `ContinuationType` and call `resume(with:)` with a `ContinuationFactor`:
+
+```swift
+if case let .continuation(type) = status {
+    switch type {
+    case let .transfer(_, code: bindingCode):
+        // Show the binding code (e.g. number challenge in Okta Verify)
+        showBindingCode(bindingCode)
+        let newStatus = try await flow.resume(with: .transfer)
+
+    case .prompt(_):
+        // Prompt the user for a code sent through a secondary channel (e.g. SMS)
+        let userCode = await promptUserForCode()
+        let newStatus = try await flow.resume(with: .prompt(code: userCode))
+
+    case let .webAuthn(context):
+        // Sign the WebAuthn challenge and respond
+        let assertion = try await signWebAuthnChallenge(context.request)
+        let newStatus = try await flow.resume(with: .webAuthn(response: assertion))
+    }
+}
+```
+
+### Complete example: password + OTP MFA
+
+```swift
+import OktaDirectAuth
+
+func signIn(username: String, password: String) async throws {
+    let flow = DirectAuthenticationFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access"
+    )
+
+    var status = try await flow.start(username, with: .password(password))
+
+    while true {
+        switch status {
+        case .success(let token):
+            let credential = try Credential.store(token)
+            return
+
+        case .mfaRequired:
+            let otp = await promptUserForOTP()
+            status = try await flow.resume(with: .otp(code: otp))
+
+        case .continuation(let type):
+            // Handle continuation types as needed
+            throw AuthError.unsupportedContinuation
+        }
+    }
+}
+```
+
+### Passwordless example: push-only
+
+```swift
+var status = try await flow.start("jane.doe@example.com", with: .oob(channel: .push))
+// User receives and approves the Okta Verify push notification
+// Poll until complete
+if case .success(let token) = status {
+    let credential = try Credential.store(token)
+}
+```
+
+## Context customization
+
+Pass a `DirectAuthenticationFlow.Context` to supply ACR values or set the authentication intent:
+
+```swift
+var context = DirectAuthenticationFlow.Context()
+context.acrValues = ["urn:okta:loa:2fa:any"]
+context.intent = .signIn  // or .recovery
+
+let status = try await flow.start("jane.doe@example.com", with: .password("..."), context: context)
+```
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `acrValues` | `[String]?` | Authentication context class references |
+| `intent` | `Intent` | `.signIn` (default) or `.recovery` for password reset |
+
+## Completion block variant
+
+```swift
+flow.start("jane.doe@example.com", with: .password("SuperSecret")) { result in
+    switch result {
+    case .success(let status):
+        // Handle status
+        break
+    case .failure(let error):
+        print("Error: \(error)")
+    }
+}
+```
+
+## Delegate pattern
+
+Conform to `DirectAuthenticationFlowDelegate` to receive status updates:
+
+```swift
+class MyAuthDelegate: DirectAuthenticationFlowDelegate {
+    func authentication<Flow>(flow: Flow, received status: DirectAuthenticationFlow.Status) {
+        switch status {
+        case .success(let token):
+            try? Credential.store(token)
+        case .mfaRequired:
+            promptForMFA()
+        case .continuation:
+            handleContinuation()
+        }
+    }
+}
+
+flow.add(delegate: myDelegate)
+```
+
+## OOB channel options
+
+The `OOBChannel` enum controls the out-of-band delivery method for factors that support it:
+
+| Channel | Description |
+|---------|-------------|
+| `.push` | Okta Verify push notification |
+| `.sms` | SMS text message with verification code |
+| `.voice` | Phone call with verification code |
+
+## Error handling
+
+| Error | Cause |
+|-------|-------|
+| `DirectAuthenticationFlowError.flowNotStarted` | `resume(with:)` called before `start(_:with:)` |
+| `DirectAuthenticationFlowError.missingArguments` | Required arguments missing for a factor |
+| `DirectAuthenticationFlowError.pollingTimeoutExceeded` | OOB polling took too long |
+| `DirectAuthenticationFlowError.bindingCodeMissing` | Binding code required but not present |
+| `DirectAuthenticationFlowError.server(error:)` | Server returned an error |
+
+<Warning>
+`DirectAuthenticationFlow` does not support browser-based social login or self-service registration. For those capabilities, use [`InteractionCodeFlow`](/flows/idx-interaction-code) or [`BrowserSignin`](/flows/browser-signin).
+</Warning>

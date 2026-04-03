@@ -1,0 +1,229 @@
+---
+title: "Keychain & Security"
+description: "Understand how the SDK stores tokens in the iOS Keychain."
+---
+
+The Okta Mobile Swift SDK stores all credentials securely by default. On Apple platforms, tokens are persisted in the iOS/macOS Keychain using the `Keychain` struct from `AuthFoundation`. This page explains the storage model, how to configure access policies, and how to protect credentials with biometrics.
+
+<Warning>
+Keychain storage is only available on Apple platforms (iOS, macOS, tvOS, watchOS, visionOS). On Linux, tokens fall back to `UserDefaults` storage, which does **not** provide encryption or security at rest. See [Platform Support](/guides/platform-support) for details.
+</Warning>
+
+## How the SDK stores tokens
+
+When you call `Credential.store(_:)`, the SDK serializes the `Token` and writes it to the Keychain under a unique account identifier. On subsequent launches, `Credential.default` (or `Credential.with(id:)`) reads the token back transparently.
+
+You do not need to call `Keychain` directly for normal token storage — the `Credential` API handles it. The `Keychain` struct is exposed for cases where you want to:
+
+- Store your own secrets alongside credentials
+- Audit what is currently stored
+- Override the access policies applied to tokens
+
+## `Keychain` API overview
+
+`Keychain` is a namespace struct that groups three nested types: `Item`, `Search`, and `Search.Result`.
+
+### Creating and saving an item
+
+```swift
+import AuthFoundation
+
+let secretData = "my-secret-value".data(using: .utf8)!
+
+let item = Keychain.Item(
+    account: "userId",
+    service: "com.example.myService",
+    accessibility: .afterFirstUnlockThisDeviceOnly,
+    value: secretData
+)
+
+let savedItem = try item.save()
+```
+
+### Reading an item
+
+```swift
+let search = Keychain.Search(
+    account: "userId",
+    service: "com.example.myService"
+)
+
+let item = try search.get()
+let secret = String(data: item.value, encoding: .utf8)
+```
+
+### Listing items
+
+Listing does not read secret data and will not trigger a biometric prompt:
+
+```swift
+let search = Keychain.Search(service: "com.example.myService")
+
+for result in try search.list() {
+    print(result.account, result.creationDate)
+}
+```
+
+### Updating an item
+
+```swift
+let newItem = Keychain.Item(
+    account: "userId",
+    service: "com.example.myService",
+    value: "updated-secret".data(using: .utf8)!
+)
+
+let existing = try Keychain.Search(
+    account: "userId",
+    service: "com.example.myService"
+).get()
+
+try existing.update(newItem)
+```
+
+### Deleting items
+
+```swift
+// Delete a single item
+let item = try Keychain.Search(
+    account: "userId",
+    service: "com.example.myService"
+).get()
+try item.delete()
+
+// Delete the first result from a list
+let search = Keychain.Search(service: "com.example.myService")
+if let result = try search.list().first {
+    try result.delete()
+}
+
+// Delete all items matching a service
+try Keychain.Search(service: "com.example.myService").delete()
+```
+
+## `Keychain.Accessibility`
+
+The `Accessibility` enum wraps the `kSecAttrAccessible*` constants and controls when a keychain item can be read:
+
+| Case | When accessible | iCloud sync |
+|---|---|---|
+| `.unlocked` | Device is actively unlocked | Allowed |
+| `.unlockedThisDeviceOnly` | Device is actively unlocked | Blocked |
+| `.afterFirstUnlock` | Device has been unlocked at least once since boot | Allowed |
+| `.afterFirstUnlockThisDeviceOnly` | After first unlock since boot | Blocked |
+| `.whenPasswordSetThisDeviceOnly` | Device has a passcode set | Blocked |
+
+<Tip>
+For most apps, `.afterFirstUnlockThisDeviceOnly` is the right default. It ensures tokens survive device restarts (important for background fetch after a reboot) without exposing them via iCloud Keychain.
+</Tip>
+
+```swift
+let item = Keychain.Item(
+    account: "userId",
+    service: "com.example.myService",
+    accessibility: .afterFirstUnlockThisDeviceOnly,
+    value: secretData
+)
+```
+
+## Access control and biometrics
+
+For high-security credentials, attach a `SecAccessControl` to require Face ID, Touch ID, or device passcode before the item can be read:
+
+```swift
+import Security
+import AuthFoundation
+
+let access = SecAccessControlCreateWithFlags(
+    nil,
+    kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+    .biometryCurrentSet, // Invalidated if enrolled biometrics change
+    nil
+)!
+
+let item = Keychain.Item(
+    account: "userId",
+    service: "com.example.myService",
+    accessControl: access,
+    value: secretData
+)
+
+try item.save()
+```
+
+When reading a biometrically protected item, supply a prompt string so the system can explain to the user why authentication is requested:
+
+```swift
+let item = try Keychain.Search(
+    account: "userId",
+    service: "com.example.myService"
+).get(prompt: "Authenticate to access your account")
+```
+
+## `KeychainAuthenticationContext`
+
+To pre-authenticate a single `LAContext` and reuse it across multiple keychain operations — avoiding repeated biometric prompts — pass the context explicitly:
+
+```swift
+import LocalAuthentication
+import AuthFoundation
+
+let context = LAContext()
+var authError: NSError?
+
+guard context.canEvaluatePolicy(
+    .deviceOwnerAuthenticationWithBiometrics,
+    error: &authError
+) else {
+    // Biometrics not available
+    return
+}
+
+// Authenticate once
+try await context.evaluatePolicy(
+    .deviceOwnerAuthenticationWithBiometrics,
+    localizedReason: "Access your secure credentials"
+)
+
+// Reuse the authenticated context — no second prompt
+let item = try Keychain.Search(
+    account: "userId",
+    service: "com.example.myService"
+).get(authenticationContext: context)
+```
+
+`LAContext` automatically conforms to `KeychainAuthenticationContext` on all supported Apple platforms except tvOS, which does not include the `LocalAuthentication` framework.
+
+## `CredentialSecurity` — per-token access policies
+
+When storing a `Token` via the `Credential` API, supply a `CredentialSecurity` value to control the keychain accessibility and access control for that credential:
+
+```swift
+let credential = try Credential.store(
+    token,
+    security: CredentialSecurity(
+        accessibility: .whenPasswordSetThisDeviceOnly,
+        accessControl: myAccessControl
+    )
+)
+```
+
+This applies per-credential security policies rather than a single global default, which is useful when your app handles tokens with different sensitivity levels.
+
+## `TokenAuthenticationContext`
+
+When a stored credential is biometrically protected, retrieving or refreshing it requires authentication. Pass a `TokenAuthenticationContext` wrapping your pre-authenticated `LAContext`:
+
+```swift
+let laContext = LAContext()
+// ... evaluate biometric policy ...
+
+// Refresh the credential without prompting the user a second time
+try await credential.refreshIfNeeded(
+    context: TokenAuthenticationContext(laContext)
+)
+```
+
+## Linux caveat
+
+On Linux, the `Keychain` struct is not compiled into the SDK. Token storage falls back to `UserDefaults`, which provides no encryption at rest. Linux support is experimental and not recommended for production deployments that require token security.

@@ -1,0 +1,149 @@
+---
+title: "Resource Owner Password Flow"
+description: "Authenticate using a username and password directly against the token endpoint, without a browser."
+---
+
+`ResourceOwnerFlow` implements the [OAuth 2.0 Resource Owner Password Credentials Grant](https://www.rfc-editor.org/rfc/rfc6749#section-4.3). It accepts a username and password directly and exchanges them for tokens in a single request to the token endpoint.
+
+<Warning>
+**This flow does not support MFA, self-service enrollment, or any challenge-response authenticator.** If your Okta policy requires multi-factor authentication, the sign-in attempt will fail at the server level.
+
+For new integrations, prefer one of these alternatives:
+- [Direct Authentication](/flows/direct-auth) — native MFA support without a browser.
+- [IDX Interaction Code Flow](/flows/idx-interaction-code) — full native UI with policy-driven authenticators.
+- [Browser Sign-In](/flows/browser-signin) — web-based OIDC with maximum compatibility.
+</Warning>
+
+**Appropriate use cases:**
+
+- Legacy integrations where the application is trusted and MFA is not enforced.
+- Automated testing where a real browser cannot be used.
+- Service accounts or scripting environments where the user is the service itself.
+
+## Library
+
+```swift
+import OAuth2Auth
+```
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = ResourceOwnerFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access"
+)
+```
+
+Optional `additionalParameters` can be passed for extra query string arguments:
+
+```swift
+let flow = ResourceOwnerFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    additionalParameters: ["custom_param": "value"]
+)
+```
+
+### From an existing OAuth2Client
+
+```swift
+let flow = ResourceOwnerFlow(client: client)
+// or
+let flow = client.resourceOwnerFlow()
+```
+
+## Authentication
+
+Call `start(username:password:)` with the user's credentials. On success, a `Token` is returned directly.
+
+```swift
+let token = try await flow.start(username: "jane.doe@example.com", password: "SuperSecret")
+```
+
+### Store the token
+
+Store the returned `Token` using `Credential.store(_:)`. See [Credential Management](/credentials/overview) for full details.
+
+```swift
+let credential = try Credential.store(token)
+```
+
+### Complete example
+
+```swift
+import OAuth2Auth
+
+func signIn(username: String, password: String) async throws {
+    let flow = ResourceOwnerFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access"
+    )
+
+    let token = try await flow.start(username: username, password: password)
+    let credential = try Credential.store(token)
+}
+```
+
+### Completion block variant
+
+```swift
+flow.start(username: "jane.doe@example.com", password: "SuperSecret") { result in
+    switch result {
+    case .success(let token):
+        try? Credential.store(token)
+    case .failure(let error):
+        print("Authentication failed: \(error)")
+    }
+}
+```
+
+## Context customization
+
+Pass a `StandardAuthenticationContext` to supply additional parameters:
+
+```swift
+let context = StandardAuthenticationContext()
+let token = try await flow.start(username: username, password: password, context: context)
+```
+
+## Flow state
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `flow.isAuthenticating` | `Bool` | `true` while a request is in progress |
+| `flow.client` | `OAuth2Client` | The underlying OAuth2 client |
+
+## Resetting the flow
+
+```swift
+await flow.reset()
+```
+
+## Error handling
+
+Errors are surfaced as `OAuth2Error` values:
+
+```swift
+do {
+    let token = try await flow.start(username: username, password: password)
+} catch let error as OAuth2Error {
+    print("OAuth2 error: \(error)")
+} catch {
+    print("Unexpected error: \(error)")
+}
+```
+
+Common failure reasons include:
+
+| Cause | Description |
+|-------|-------------|
+| Invalid credentials | The username or password is incorrect |
+| MFA policy enforcement | The server requires a second factor that this flow cannot satisfy |
+| Account locked | Too many failed attempts |
+| Client not authorized | The app is not configured for the Resource Owner grant in Okta |

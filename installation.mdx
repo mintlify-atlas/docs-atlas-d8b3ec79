@@ -1,0 +1,248 @@
+---
+title: "Installation"
+description: "Add the Okta Mobile Swift SDK to your project using Swift Package Manager or CocoaPods, and configure it for your app."
+---
+
+## Requirements
+
+Before installing, make sure your environment meets the following requirements:
+
+| Requirement | Version |
+| --- | --- |
+| Xcode | 16.0 or later |
+| Swift | 5.10 or 6.0+ |
+| Swift Toolchain | 6.0+ |
+
+See the [supported platforms table](/introduction#supported-platforms) for per-platform OS minimums.
+
+## Install
+
+<CodeGroup>
+
+```swift Package.swift (Swift Package Manager)
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "MyApp",
+    dependencies: [
+        .package(
+            url: "https://github.com/okta/okta-mobile-swift.git",
+            from: "2.0.0"
+        )
+    ],
+    targets: [
+        .target(
+            name: "MyApp",
+            dependencies: [
+                // Choose the library (or libraries) your app needs:
+                .product(name: "BrowserSignin",    package: "okta-mobile-swift"),
+                // .product(name: "OAuth2Auth",     package: "okta-mobile-swift"),
+                // .product(name: "OktaDirectAuth", package: "okta-mobile-swift"),
+                // .product(name: "OktaIdxAuth",    package: "okta-mobile-swift"),
+                // .product(name: "AuthFoundation", package: "okta-mobile-swift"),
+            ]
+        )
+    ]
+)
+```
+
+```ruby Podfile (CocoaPods)
+use_frameworks!
+
+target 'MyApp' do
+  # Choose the pod(s) that match your use case:
+
+  # Web-based OIDC sign in (includes OAuth2Auth and AuthFoundation)
+  pod 'OktaBrowserSignin'
+
+  # OAuth2 flows only (Authorization Code, Device, Token Exchange, etc.)
+  pod 'OktaOAuth2'
+
+  # Okta Direct Authentication API (native, browserless)
+  pod 'OktaDirectAuth'
+
+  # Okta Identity Engine (IDX) interaction code flow
+  pod 'OktaIdxAuth'
+
+  # AuthFoundation base only
+  pod 'OktaAuthFoundation'
+end
+```
+
+</CodeGroup>
+
+### Swift Package Manager via Xcode
+
+1. Open your project in Xcode.
+2. Go to **File → Add Package Dependencies**.
+3. Enter the repository URL: `https://github.com/okta/okta-mobile-swift.git`
+4. Choose a version rule (e.g. **Up to Next Major Version** from `2.0.0`).
+5. Select the specific library product(s) to add to your target (see the [library selection guide](#library-selection-guide) below).
+
+### CocoaPods
+
+After editing your `Podfile`, run:
+
+```bash
+pod install --repo-update
+```
+
+<Note>
+  CocoaPods requires `use_frameworks!` in your Podfile because all Okta pods are Swift frameworks.
+</Note>
+
+## Library selection guide
+
+Choose the library that matches your authentication use case. Libraries that depend on others will include those dependencies automatically.
+
+<Tabs>
+  <Tab title="BrowserSignin">
+    **Use when:** You want users to sign in via a web browser (the recommended, most secure approach).
+
+    `BrowserSignin` uses `ASWebAuthenticationSession` to present an OIDC Authorization Code flow in a system browser.
+
+    **Dependencies:** `OAuth2Auth` → `AuthFoundation`
+
+    ```swift
+    import BrowserSignin
+
+    let token = try await BrowserSignin.shared?.signIn(from: view.window)
+    ```
+
+    | Package manager | Package/Pod |
+    | --- | --- |
+    | SPM | `BrowserSignin` |
+    | CocoaPods | `OktaBrowserSignin` |
+  </Tab>
+
+  <Tab title="OAuth2Auth">
+    **Use when:** You need OAuth 2.0 flows without a browser, such as Device Authorization Grant (AppleTV), Token Exchange (Native SSO), or Resource Owner.
+
+    **Dependencies:** `AuthFoundation`
+
+    ```swift
+    import OAuth2Auth
+
+    let flow = DeviceAuthorizationFlow(
+        issuerURL: URL(string: "https://example.okta.com")!,
+        clientId: "abc123client",
+        scope: "openid offline_access email profile")
+
+    let context = try await flow.start()
+    let token = try await flow.resume(with: context)
+    ```
+
+    | Package manager | Package/Pod |
+    | --- | --- |
+    | SPM | `OAuth2Auth` |
+    | CocoaPods | `OktaOAuth2` |
+  </Tab>
+
+  <Tab title="OktaDirectAuth">
+    **Use when:** You are building a native sign-in experience using Okta's Direct Authentication API (supports MFA without a browser).
+
+    **Dependencies:** `AuthFoundation`
+
+    ```swift
+    import OktaDirectAuth
+
+    let flow = DirectAuthenticationFlow(
+        issuerURL: URL(string: "https://example.okta.com")!,
+        clientId: "abc123client",
+        scope: "openid offline_access email profile")
+
+    switch try await flow.start("jane.doe@example.com", with: .password("secretPassword")) {
+    case .success(let token):
+        let credential = try Credential.store(token)
+    case .mfaRequired(_):
+        // Continue the MFA step
+        break
+    }
+    ```
+
+    | Package manager | Package/Pod |
+    | --- | --- |
+    | SPM | `OktaDirectAuth` |
+    | CocoaPods | `OktaDirectAuth` |
+  </Tab>
+
+  <Tab title="OktaIdxAuth">
+    **Use when:** You require advanced native authentication using Okta's Identity Engine (IDX) interaction code flow, including custom sign-in policies and step-up authentication.
+
+    **Dependencies:** `AuthFoundation`
+
+    ```swift
+    import OktaIdxAuth
+
+    let flow = try InteractionCodeFlow(
+        issuerURL: URL(string: "https://example.okta.com")!,
+        clientId: "abc123client",
+        scope: "openid offline_access email profile",
+        redirectUri: URL(string: "com.example.app:/callback"))
+    ```
+
+    | Package manager | Package/Pod |
+    | --- | --- |
+    | SPM | `OktaIdxAuth` |
+    | CocoaPods | `OktaIdxAuth` |
+  </Tab>
+
+  <Tab title="AuthFoundation">
+    **Use when:** You only need token storage, credential management, JWT utilities, or a base for a custom authentication integration. All other libraries include this automatically.
+
+    ```swift
+    import AuthFoundation
+
+    // Check if a user is already signed in
+    if let credential = Credential.default {
+        try await credential.refreshIfNeeded()
+    }
+    ```
+
+    | Package manager | Package/Pod |
+    | --- | --- |
+    | SPM | `AuthFoundation` |
+    | CocoaPods | `OktaAuthFoundation` |
+  </Tab>
+</Tabs>
+
+## Configuration
+
+All libraries read client configuration from an `Okta.plist` file in your app bundle. Create this file in your Xcode target and fill in the values from your Okta Native App configuration:
+
+```xml Okta.plist
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>issuer_url</key>
+    <string>https://{yourOktaDomain}.com</string>
+    <key>client_id</key>
+    <string>{clientId}</string>
+    <key>redirect_uri</key>
+    <string>{redirectUri}</string>
+    <key>logout_redirect_uri</key>
+    <string>{logoutRedirectUri}</string>
+    <key>scope</key>
+    <string>openid profile offline_access</string>
+  </dict>
+</plist>
+```
+
+| Key | Required | Description |
+| --- | --- | --- |
+| `issuer_url` | Yes | Your Okta organization domain (e.g. `https://dev-123456.okta.com`) |
+| `client_id` | Yes | The client ID from your Okta Native App |
+| `redirect_uri` | Yes | The redirect URI registered in your Okta App (used after sign-in) |
+| `logout_redirect_uri` | No | The redirect URI for post-logout (required for `signOut`) |
+| `scope` | Yes | Space-separated OAuth 2.0 scopes (e.g. `openid profile offline_access`) |
+
+<Tip>
+  You can skip `Okta.plist` and pass configuration programmatically via the constructor instead. See the `BrowserSignin` initializer that accepts `issuerURL`, `clientId`, `scope`, and `redirectUri` directly.
+</Tip>
+
+## Next steps
+
+- [Quick start](/quickstart) — get a sign-in flow working end to end
+- [Introduction](/introduction) — understand SDK architecture and library dependencies

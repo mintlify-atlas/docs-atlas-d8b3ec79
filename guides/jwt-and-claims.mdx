@@ -1,0 +1,193 @@
+---
+title: "JWT and Claims"
+description: "Parse and inspect JWT tokens and their claims."
+---
+
+JSON Web Tokens (JWTs) are base64-encoded, signed JSON objects that carry user identity and authorization information. The Okta Mobile Swift SDK surfaces them as first-class Swift types so you can access every claim with strong typing and zero boilerplate.
+
+## The `JWT` type
+
+`JWT` is a `struct` in `AuthFoundation` that conforms to `HasClaims`, `Expires`, `Codable`, and `Sendable`. It is initialized from the raw token string and exposes three parts: a `header`, a `body` (the claims payload), and an optional `signature`.
+
+```swift
+import AuthFoundation
+
+// Parse a raw JWT string
+let jwt = try JWT("eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLiJ9...")
+
+// Access the header metadata
+print(jwt.header.keyId)      // Key ID used to sign the token
+print(jwt.header.algorithm)  // Signing algorithm, e.g. RS256
+```
+
+### Getting a JWT from a token
+
+After a successful sign-in you receive a `Token` object. Its `idToken` property is already decoded for you as a `JWT?`:
+
+```swift
+// credential.token is the Token returned after sign-in
+if let idToken = credential.token.idToken {
+    print(idToken.subject)        // e.g. "00uid4BxXw6I6TV4m0g3"
+    print(idToken.issuer)         // e.g. "https://example.okta.com"
+    print(idToken.expirationTime) // Date?
+}
+```
+
+## Convenience properties
+
+`JWT` exposes typed properties for the most common claims so you never have to cast manually:
+
+| Property | Claim | Type |
+|---|---|---|
+| `subject` | `sub` | `String?` |
+| `issuer` | `iss` | `String?` |
+| `audience` | `aud` | `String?` |
+| `issuedAt` | `iat` | `Date?` |
+| `expirationTime` | `exp` | `Date?` |
+| `notBefore` | `nbf` | `Date?` |
+| `expiresIn` | `expires_in` | `TimeInterval` |
+| `scope` | `scp` / `scope` | `[String]?` |
+| `authenticationContext` | `acr` | `String?` |
+
+```swift
+if let exp = idToken.expirationTime, exp > Date() {
+    // Token is still valid
+}
+
+if let scopes = idToken.scope {
+    print(scopes) // ["openid", "profile", "email"]
+}
+```
+
+## The `HasClaims` protocol
+
+`JWT` conforms to `HasClaims`, a protocol shared by several SDK types. It provides three ways to read claims:
+
+<Steps>
+  <Step title="Convenience properties">
+    Typed properties like `subject`, `issuer`, and `authTime` — described in the table above.
+  </Step>
+  <Step title="Enum subscripting">
+    Use `JWTClaim` enum cases for compile-time safety and autocomplete:
+
+    ```swift
+    if let email = idToken[.email] {
+        print(email) // "jane.doe@example.com"
+    }
+
+    if let methods = idToken[.authMethodsReference] {
+        // Array of authentication method strings
+    }
+    ```
+  </Step>
+  <Step title="String subscripting">
+    Use any claim name as a plain string — useful for custom claims added by your authorization server:
+
+    ```swift
+    if let customValue = idToken["my_custom_claim"] {
+        print(customValue)
+    }
+    ```
+  </Step>
+</Steps>
+
+### Enumerating claims
+
+```swift
+// Iterate all claims present in the token
+for claim in idToken.claims {
+    let value = idToken[claim]
+    print("\(claim): \(String(describing: value))")
+}
+
+// List only custom (non-standard) claims
+for claim in idToken.customClaims {
+    print("Custom claim: \(claim)")
+}
+```
+
+### Typed value extraction
+
+When you need a specific Swift type — a `URL`, an array, or a dictionary — use the `value(for:)` methods from `HasClaims`. Both a throwing and an optional variant are available:
+
+```swift
+// Throwing variant — URL from OpenID configuration
+let registrationUrl: URL = try openIdConfiguration.value(for: .registrationEndpoint)
+
+// Array of strings
+let scopes: [String] = try openIdConfiguration.value(for: .scopesSupported)
+
+// Custom claim as a typed dictionary
+let profile: [String: String] = try idToken.value(for: "custom_profile")
+```
+
+### `ClaimConvertable` and enum values
+
+Some claims map to SDK-defined enums that conform to `ClaimConvertable`. The SDK decodes these automatically, replacing string comparisons with type-safe enum cases:
+
+```swift
+// authenticationMethods returns [AuthenticationMethod]
+if let methods = idToken.authenticationMethods,
+   methods.contains(.multipleFactor)
+{
+    // User authenticated with MFA
+}
+```
+
+## Types that conform to `HasClaims`
+
+`HasClaims` is not limited to `JWT`. The same subscript and `value(for:)` API is available on:
+
+<CardGroup cols={2}>
+  <Card title="JWT" icon="key">
+    The ID token returned after sign-in.
+  </Card>
+  <Card title="Token" icon="shield">
+    The full token object including access and refresh tokens.
+  </Card>
+  <Card title="UserInfo" icon="user">
+    Claims from the `/userinfo` endpoint.
+  </Card>
+  <Card title="TokenInfo" icon="circle-info">
+    Introspection response for a token.
+  </Card>
+  <Card title="OpenIdConfiguration" icon="gear">
+    OIDC server metadata returned at discovery.
+  </Card>
+  <Card title="Token.Metadata" icon="tag">
+    Metadata stored alongside a credential.
+  </Card>
+</CardGroup>
+
+## Signature verification with JWKS
+
+The SDK can verify a JWT's signature against a JSON Web Key Set (JWKS) fetched from your authorization server. Use `jwt.validate(using:)`:
+
+```swift
+// Fetch the JWKS from your authorization server
+let jwks: JWKS = try await oauth2Client.jwks()
+
+// Validate the JWT signature — returns true if valid, throws JWTError otherwise
+let isValid = try idToken.validate(using: jwks)
+```
+
+`validate(using:)` reads the `kid` from the JWT header, finds the matching `JWK` in the key set, and verifies the cryptographic signature. It throws `JWTError` if the key is missing or the signature does not match.
+
+<Note>
+Signature validation is performed automatically during standard authentication flows. Call `validate(using:)` directly only when you are parsing JWTs that arrive outside of the normal sign-in path — for example, tokens forwarded from a backend service.
+</Note>
+
+## Checking expiry
+
+`JWT` conforms to `Expires`. You can check whether a token has expired without any extra imports:
+
+```swift
+if idToken.isExpired {
+    // Trigger a token refresh or re-authentication
+}
+
+// Or compare the expiration date directly
+if let exp = idToken.expirationTime, exp < Date() {
+    // Token has expired
+}
+```

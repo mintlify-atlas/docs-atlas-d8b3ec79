@@ -1,0 +1,319 @@
+---
+title: "OAuth2Client"
+description: "API reference for OAuth2Client in AuthFoundation."
+---
+
+`OAuth2Client` is the networking core of AuthFoundation. It talks to an Okta (or compatible) authorization server, handles OpenID Connect discovery, token refresh, revocation, introspection, and user info lookups.
+
+```swift
+public final class OAuth2Client: UsesDelegateCollection, Sendable
+```
+
+---
+
+## Initializers
+
+### `init(issuerURL:clientId:scope:redirectUri:logoutRedirectUri:authentication:session:)`
+
+Constructs a client from individual credential values.
+
+```swift
+public convenience init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    redirectUri: URL? = nil,
+    logoutRedirectUri: URL? = nil,
+    authentication: ClientAuthentication = .none,
+    session: (any URLSessionProtocol)? = nil
+)
+```
+
+<ParamField path="issuerURL" type="URL" required>
+  The issuer URL for this authorization server (e.g. `https://example.okta.com`).
+</ParamField>
+
+<ParamField path="clientId" type="String" required>
+  The OAuth2 client ID registered in Okta.
+</ParamField>
+
+<ParamField path="scope" type="ClaimCollection<[String]>" required>
+  The list of OAuth2 scopes to request (e.g. `"openid profile email offline_access"`).
+</ParamField>
+
+<ParamField path="redirectUri" type="URL?">
+  The redirect URI configured for this client. Required for flows such as `AuthorizationCodeFlow`.
+</ParamField>
+
+<ParamField path="logoutRedirectUri" type="URL?">
+  The logout redirect URI, required for `SessionLogoutFlow`.
+</ParamField>
+
+<ParamField path="authentication" type="ClientAuthentication">
+  The client authentication method. Defaults to `.none` (public client). Use `.clientSecret(_:)` for confidential clients.
+</ParamField>
+
+<ParamField path="session" type="(any URLSessionProtocol)?">
+  Custom `URLSession` for network requests. Defaults to the shared `defaultSession` or a new ephemeral session.
+</ParamField>
+
+---
+
+### `init(_:session:)`
+
+Constructs a client from a pre-built `Configuration` struct.
+
+```swift
+public init(_ configuration: Configuration, session: (any URLSessionProtocol)? = nil)
+```
+
+---
+
+## Configuration
+
+`OAuth2Client.Configuration` holds the identity information for a client.
+
+```swift
+public struct Configuration: Sendable, Codable, Equatable, Hashable
+```
+
+<ResponseField name="issuerURL" type="URL">
+  The authorization server's issuer URL.
+</ResponseField>
+
+<ResponseField name="discoveryURL" type="URL">
+  The OpenID Connect discovery endpoint URL. Defaults to `{issuerURL}/.well-known/openid-configuration`.
+</ResponseField>
+
+<ResponseField name="clientId" type="String">
+  The OAuth2 client ID.
+</ResponseField>
+
+<ResponseField name="scope" type="[String]">
+  The scopes requested for this client.
+</ResponseField>
+
+<ResponseField name="redirectUri" type="URL?">
+  The redirect URI for authorization flows, if applicable.
+</ResponseField>
+
+<ResponseField name="logoutRedirectUri" type="URL?">
+  The logout redirect URI, if applicable.
+</ResponseField>
+
+<ResponseField name="authentication" type="ClientAuthentication">
+  The client authentication method (`.none` or `.clientSecret(_:)`).
+</ResponseField>
+
+---
+
+## Static Properties
+
+### `defaultSession`
+
+Overrides the `URLSession` used when no explicit `session` argument is provided to an initializer.
+
+```swift
+public static var defaultSession: (any URLSessionProtocol)? { get set }
+```
+
+---
+
+## Instance Properties
+
+### `configuration`
+
+The `Configuration` that identifies this client.
+
+```swift
+public let configuration: Configuration
+```
+
+---
+
+### `session`
+
+The `URLSession`-compatible object used for network requests.
+
+```swift
+public let session: any URLSessionProtocol
+```
+
+---
+
+### `openIdConfiguration`
+
+The cached OpenID Connect configuration for this org. `nil` until `openIdConfiguration()` has been called.
+
+```swift
+public var openIdConfiguration: OpenIdConfiguration? { get }
+```
+
+---
+
+### `jwks`
+
+The cached JSON Web Key Set for this org. `nil` until `jwks()` has been called.
+
+```swift
+public var jwks: JWKS? { get }
+```
+
+---
+
+### `additionalHttpHeaders`
+
+Extra HTTP headers appended to every outgoing network request.
+
+```swift
+public var additionalHttpHeaders: [String: String]? { get set }
+```
+
+---
+
+## Methods
+
+### `openIdConfiguration()`
+
+Fetches and caches the authorization server's OpenID Connect discovery document.
+
+```swift
+public func openIdConfiguration() async throws -> OpenIdConfiguration
+```
+
+**Returns:** The `OpenIdConfiguration` for this org. Subsequent calls return the cached value.
+
+---
+
+### `userInfo(token:)`
+
+Fetches the OIDC UserInfo endpoint for the given token.
+
+```swift
+public func userInfo(token: Token) async throws -> UserInfo
+```
+
+<ParamField path="token" type="Token" required>
+  The token whose access token will be used to authorize the UserInfo request.
+</ParamField>
+
+**Returns:** A `UserInfo` object with profile claims.
+
+---
+
+### `refresh(_:scope:)`
+
+Refreshes the given token, coalescing concurrent refresh requests for the same token into a single network call.
+
+```swift
+public func refresh(_ token: Token, scope: [String]? = nil) async throws -> Token
+```
+
+<ParamField path="token" type="Token" required>
+  The token to refresh. Must have a `refreshToken` present.
+</ParamField>
+
+<ParamField path="scope" type="[String]?">
+  Optional scopes to request. Defaults to the original scopes.
+</ParamField>
+
+**Returns:** A new `Token` replacing the original.
+
+---
+
+### `revoke(_:type:)`
+
+Revokes the specified token type on the authorization server.
+
+```swift
+public func revoke(_ token: Token, type: Token.RevokeType = .all) async throws
+```
+
+<ParamField path="token" type="Token" required>
+  The token object to revoke.
+</ParamField>
+
+<ParamField path="type" type="Token.RevokeType">
+  Which token(s) to revoke. Defaults to `.all`.
+</ParamField>
+
+---
+
+### `introspect(token:type:)`
+
+Introspects a specific token type to check its validity and retrieve server-side metadata.
+
+```swift
+public func introspect(token: Token, type: Token.Kind) async throws -> TokenInfo
+```
+
+<ParamField path="token" type="Token" required>
+  The token to introspect.
+</ParamField>
+
+<ParamField path="type" type="Token.Kind" required>
+  The token type to introspect (`.accessToken`, `.refreshToken`, `.idToken`, `.deviceSecret`).
+</ParamField>
+
+**Returns:** A `TokenInfo` value with server-reported active status and associated claims.
+
+---
+
+### `jwks()`
+
+Fetches and caches the authorization server's JSON Web Key Set.
+
+```swift
+public func jwks() async throws -> JWKS
+```
+
+**Returns:** The `JWKS` for this org.
+
+---
+
+## Delegate: `OAuth2ClientDelegate`
+
+Implement this protocol to observe token refresh events on an `OAuth2Client`.
+
+```swift
+public protocol OAuth2ClientDelegate: AnyObject, APIClientDelegate {
+    func oauth(client: OAuth2Client, willRefresh token: Token)
+    func oauth(client: OAuth2Client, didRefresh token: Token, replacedWith newToken: Token?)
+}
+```
+
+Both methods have default no-op implementations, so you only need to implement the ones you care about.
+
+<ResponseField name="oauth(client:willRefresh:)" type="method">
+  Called immediately before a token refresh network request is sent.
+</ResponseField>
+
+<ResponseField name="oauth(client:didRefresh:replacedWith:)" type="method">
+  Called when a refresh completes. `newToken` is `nil` if the refresh failed.
+</ResponseField>
+
+---
+
+### `add(delegate:)` / `remove(delegate:)`
+
+Register or unregister an `OAuth2ClientDelegate` observer. Delegates are held weakly.
+
+```swift
+// Registering
+client.add(delegate: myDelegate)
+
+// Unregistering
+client.remove(delegate: myDelegate)
+```
+
+---
+
+## Notifications
+
+`OAuth2Client` posts the following `Notification.Name` values on `NotificationCenter.default`:
+
+| Name | When |
+|---|---|
+| `.oauth2ClientCreated` | A new `OAuth2Client` instance is created. |
+| `.tokenRefreshed` | A token is successfully refreshed. |
+| `.tokenRefreshFailed` | A token refresh attempt fails. |

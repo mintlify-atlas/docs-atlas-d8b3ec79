@@ -1,0 +1,468 @@
+---
+title: "InteractionCodeFlow"
+description: "API reference for OktaIdxAuth."
+---
+
+`InteractionCodeFlow` drives authentication through the Okta Identity Engine (OIE). It exposes a dynamic, server-driven workflow consisting of a series of `Remediation` steps that your application presents to the user. This enables adaptive MFA, self-service registration, authenticator enrollment, and social IdP login—all controlled by server-side policy.
+
+```swift
+public actor InteractionCodeFlow: AuthenticationFlow
+```
+
+---
+
+## Initializers
+
+### `init(issuerURL:clientId:scope:redirectUri:additionalParameters:)`
+
+Convenience initializer from individual credential values.
+
+```swift
+public init(
+    issuerURL: URL,
+    clientId: String,
+    scope: ClaimCollection<[String]>,
+    redirectUri: URL,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+)
+```
+
+<ParamField path="issuerURL" type="URL" required>
+  The Okta org issuer URL.
+</ParamField>
+
+<ParamField path="clientId" type="String" required>
+  The OAuth2 client ID configured in Okta.
+</ParamField>
+
+<ParamField path="scope" type="ClaimCollection<[String]>" required>
+  The OAuth2 scopes to request (e.g. `"openid profile email offline_access"`).
+</ParamField>
+
+<ParamField path="redirectUri" type="URL" required>
+  The redirect URI for the client. Required for completing the interaction code exchange.
+</ParamField>
+
+<ParamField path="additionalParameters" type="[String: any APIRequestArgument]?">
+  Optional extra parameters appended to authorization server requests.
+</ParamField>
+
+---
+
+### `init(client:additionalParameters:)`
+
+Initializer from a pre-built `OAuth2Client`. Throws if `redirectUri` is not configured on the client.
+
+```swift
+public init(
+    client: OAuth2Client,
+    additionalParameters: [String: any APIRequestArgument]? = nil
+) throws
+```
+
+---
+
+## Methods
+
+### `start(with:) -> Response`
+
+Initiates a new authentication session with the Okta Identity Engine. Returns the first `Response` describing the available remediation steps.
+
+```swift
+public func start(with context: Context = .init()) async throws -> Response
+```
+
+<ParamField path="context" type="InteractionCodeFlow.Context">
+  Optional context to customize the initial request (state, ACR values, etc.).
+</ParamField>
+
+**Returns:** The initial `Response` with available remediation options.
+
+---
+
+### `resume() -> Response`
+
+Re-introspects the current authentication session to fetch the latest available remediation steps. Useful after returning from a redirect or background state.
+
+```swift
+public func resume() async throws -> Response
+```
+
+---
+
+### `resume(with:) -> Response` (Remediation)
+
+Executes a remediation step with the currently set form field values, advancing the workflow.
+
+```swift
+public func resume(with remediation: Remediation) async throws -> Response
+```
+
+<ParamField path="remediation" type="Remediation" required>
+  The selected remediation, with `form` field values set.
+</ParamField>
+
+**Returns:** The next `Response` from the server.
+
+---
+
+### `resume(with:) -> Token` (Response)
+
+Exchanges a successfully completed response (where `isLoginSuccessful == true`) for tokens.
+
+```swift
+public func resume(with successResponse: Response) async throws -> Token
+```
+
+<ParamField path="successResponse" type="Response" required>
+  A `Response` whose `isLoginSuccessful` property is `true`.
+</ParamField>
+
+**Returns:** The `Token` for the authenticated user.
+
+---
+
+### `resume(with:) -> RedirectResult` (URL)
+
+Handles a redirect URI received from a social IdP or other redirect-based factor.
+
+```swift
+public func resume(with redirectUri: URL) async throws -> RedirectResult
+```
+
+<ParamField path="redirectUri" type="URL" required>
+  The redirect URI received by the app after a social login or redirect-based factor completes.
+</ParamField>
+
+**Returns:** A `RedirectResult` indicating either `.success(Token)` or `.interactionRequired(Response)`.
+
+---
+
+### `reset()`
+
+Resets the flow to its initial state.
+
+```swift
+public func reset()
+```
+
+---
+
+## Full Example
+
+```swift
+let flow = InteractionCodeFlow(
+    issuerURL: URL(string: "https://example.okta.com")!,
+    clientId: "abc123client",
+    scope: "openid offline_access email profile",
+    redirectUri: URL(string: "com.example.app:/callback")!
+)
+
+// Start the flow
+var response = try await flow.start()
+
+// Iterate through remediation steps
+while !response.isLoginSuccessful {
+    // Show messages to the user
+    for message in response.messages {
+        print(message.message)
+    }
+
+    // Pick the first available remediation and fill in form values
+    if let remediation = response.remediations.first {
+        remediation["identifier"]?.value = "jane@example.com"
+        remediation["credentials.passcode"]?.value = "SuperSecret"
+        response = try await remediation.proceed()
+    }
+}
+
+// Exchange for a token
+let token = try await response.finish()
+let credential = try Credential.store(token)
+```
+
+---
+
+## Response
+
+`Response` represents a single step in the OIE authentication workflow.
+
+```swift
+public final class Response: Sendable, Hashable, Equatable
+```
+
+### Properties
+
+<ResponseField name="remediations" type="Remediation.Collection">
+  The ordered list of remediation options available at this step. Subscript by `RemediationType` or index.
+</ResponseField>
+
+<ResponseField name="authenticators" type="Authenticator.Collection">
+  The authenticators associated with this workflow step.
+</ResponseField>
+
+<ResponseField name="messages" type="Response.Message.Collection">
+  Server-reported messages (errors, warnings, info). Should be displayed to the user.
+</ResponseField>
+
+<ResponseField name="intent" type="Response.Intent">
+  Describes the purpose of this workflow step (e.g. `.login`, `.enroll`).
+</ResponseField>
+
+<ResponseField name="isLoginSuccessful" type="Bool">
+  `true` when authentication is complete and the response can be exchanged for a token via `finish()`.
+</ResponseField>
+
+<ResponseField name="canRestart" type="Bool">
+  `true` if the authentication session can be cancelled and restarted.
+</ResponseField>
+
+<ResponseField name="expiresAt" type="Date?">
+  When this authentication session expires. After this date the flow should be restarted.
+</ResponseField>
+
+<ResponseField name="app" type="Response.Application?">
+  Information about the application being authenticated to, if available.
+</ResponseField>
+
+<ResponseField name="user" type="Response.User?">
+  Information about the user being authenticated, if available.
+</ResponseField>
+
+### Methods
+
+#### `finish() -> Token`
+
+Shorthand for `flow.resume(with: self)`. Exchanges a successful response for tokens.
+
+```swift
+public func finish() async throws -> Token
+```
+
+#### `restart() -> Response`
+
+Cancels the current session and restarts from the beginning.
+
+```swift
+public func restart() async throws -> Response
+```
+
+---
+
+## Remediation
+
+Represents a single action the user can take to advance the authentication workflow.
+
+```swift
+public final class Remediation: Sendable, Equatable, Hashable
+```
+
+### Properties
+
+<ResponseField name="name" type="String">
+  The raw string name of this remediation, as returned by the server (e.g. `"identify"`, `"challenge-factor"`).
+</ResponseField>
+
+<ResponseField name="type" type="Remediation.RemediationType">
+  The parsed `RemediationType` enum value corresponding to `name`.
+</ResponseField>
+
+<ResponseField name="form" type="Remediation.Form">
+  The form definition, containing the fields the user or application must populate.
+</ResponseField>
+
+<ResponseField name="authenticators" type="Authenticator.Collection">
+  Authenticators associated with this remediation step.
+</ResponseField>
+
+<ResponseField name="messages" type="Response.Message.Collection">
+  Messages from the server scoped to this remediation's fields.
+</ResponseField>
+
+### Subscript
+
+Access form fields by name or dot-notation key path:
+
+```swift
+public subscript(name: String) -> Form.Field? { get }
+```
+
+```swift
+// Top-level field
+remediation["identifier"]?.value = "jane@example.com"
+
+// Nested field
+remediation["credentials.passcode"]?.value = "SuperSecret"
+```
+
+### `proceed() -> Response`
+
+Submits this remediation with its current form field values and returns the next `Response`.
+
+```swift
+public func proceed() async throws -> Response
+```
+
+---
+
+## RemediationType
+
+Identifies what kind of action a `Remediation` represents.
+
+```swift
+public enum RemediationType: Sendable, Equatable, Hashable {
+    case unknown(_ name: String)
+    case identify
+    case identifyRecovery
+    case selectIdentify
+    case selectEnrollProfile
+    case cancel
+    case selectAuthenticatorAuthenticate
+    case selectAuthenticatorEnroll
+    case challengeAuthenticator
+    case enrollAuthenticator
+    case reenrollAuthenticator
+    case resetAuthenticator
+    case enrollProfile
+    case redirectIdp
+    case skip
+    case consent
+    case launchAuthenticator
+    case recover
+    case send
+    case resend
+    case poll
+    // ... and many more
+}
+```
+
+Access remediations from a `Response` using subscript:
+
+```swift
+if let identifyStep = response.remediations[.identify] {
+    identifyStep["identifier"]?.value = "jane@example.com"
+    response = try await identifyStep.proceed()
+}
+```
+
+---
+
+## Authenticator
+
+Describes an authenticator that is available, enrolled, or being challenged in the current workflow step.
+
+```swift
+public final class Authenticator: Sendable, Equatable, Hashable
+```
+
+### Properties
+
+<ResponseField name="id" type="String?">
+  The unique enrollment ID for this authenticator instance.
+</ResponseField>
+
+<ResponseField name="key" type="String?">
+  The authenticator key (e.g. `"okta_password"`, `"google_otp"`, `"okta_verify"`).
+</ResponseField>
+
+<ResponseField name="displayName" type="String?">
+  The user-visible name for this authenticator.
+</ResponseField>
+
+<ResponseField name="type" type="Authenticator.Kind">
+  The authenticator kind (e.g. `.password`, `.totp`, `.push`, `.webAuthn`, `.email`, `.phone`).
+</ResponseField>
+
+<ResponseField name="state" type="Authenticator.State">
+  Whether the authenticator is `.normal`, `.authenticating`, `.enrolling`, or `.enrolled`.
+</ResponseField>
+
+<ResponseField name="methods" type="[Authenticator.Method]?">
+  The specific authentication methods supported by this authenticator.
+</ResponseField>
+
+<ResponseField name="capabilities" type="[CapabilityType]">
+  The set of capabilities this authenticator supports (e.g. recover, resend, send, poll, profile, OTP, password, number challenge).
+</ResponseField>
+
+---
+
+## Response.Message
+
+Server-reported messages attached to a response or form field.
+
+```swift
+public final class Message: Sendable, Equatable, Hashable
+```
+
+### Properties
+
+<ResponseField name="message" type="String">
+  The default human-readable text of this message.
+</ResponseField>
+
+<ResponseField name="localizationKey" type="String?">
+  A localization key for overriding or translating the message text.
+</ResponseField>
+
+<ResponseField name="type" type="Message.Severity">
+  The severity: `.error`, `.info`, or `.unknown`.
+</ResponseField>
+
+<ResponseField name="field" type="Remediation.Form.Field?">
+  The specific form field this message is scoped to, or `nil` for response-level messages.
+</ResponseField>
+
+---
+
+## InteractionCodeFlowDelegate
+
+Implement this protocol to receive callbacks at each stage of the authentication workflow.
+
+```swift
+public protocol InteractionCodeFlowDelegate: AuthenticationDelegate {
+    func authenticationStarted<Flow: InteractionCodeFlow>(flow: Flow)
+    func authenticationFinished<Flow: InteractionCodeFlow>(flow: Flow)
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received error: InteractionCodeFlowError)
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received response: Response)
+    func authentication<Flow: InteractionCodeFlow>(flow: Flow, received token: Token)
+}
+```
+
+---
+
+## InteractionCodeFlowError
+
+```swift
+public enum InteractionCodeFlowError: Error {
+    /// A remediation was used that belongs to a different flow instance.
+    case invalidFlow
+
+    /// Token exchange was attempted before authentication was complete.
+    case authenticationIncomplete
+
+    /// An invalid parameter was provided to a form field.
+    case invalidParameter(name: String)
+
+    /// A required form field parameter is missing.
+    case missingRequiredParameter(name: String)
+
+    /// The expected remediation type was not found in the response.
+    case missingRemediation(name: String)
+
+    /// The server response failed validation.
+    case responseValidationFailed(_ message: String)
+}
+```
+
+---
+
+## OAuth2Client Convenience
+
+```swift
+extension OAuth2Client {
+    public func interactionCodeFlow(
+        additionalParameters: [String: String]? = nil
+    ) throws -> InteractionCodeFlow
+}
+```

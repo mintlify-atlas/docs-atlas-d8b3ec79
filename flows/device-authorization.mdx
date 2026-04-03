@@ -1,0 +1,244 @@
+---
+title: "Device Authorization Flow"
+description: "Authenticate users on headless or input-limited devices such as Apple TV using the OAuth 2.0 Device Authorization Grant."
+---
+
+The Device Authorization Grant (RFC 8628) allows a user to sign in to a device with limited input capabilities—such as an Apple TV, smart TV, or kiosk—by visiting a URL on a secondary device (phone or laptop) and entering a short user code.
+
+**Typical use cases:**
+
+- tvOS apps on Apple TV
+- Kiosk or headless devices
+- CLI tools that need user authentication
+
+## Library
+
+```swift
+import OAuth2Auth
+```
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = DeviceAuthorizationFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access"
+)
+```
+
+Optional `additionalParameters` can be passed for extra query string arguments:
+
+```swift
+let flow = DeviceAuthorizationFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "your-client-id",
+    scope: "openid profile email offline_access",
+    additionalParameters: ["custom_param": "value"]
+)
+```
+
+### From an existing OAuth2Client
+
+```swift
+let flow = DeviceAuthorizationFlow(client: client)
+// or
+let flow = client.deviceAuthorizationFlow()
+```
+
+## Authentication flow
+
+<Steps>
+  <Step title="Start the flow">
+    Call `start()` to request a device code from the authorization server. The returned `Verification` object contains everything you need to show the user.
+
+    ```swift
+    let verification = try await flow.start()
+    ```
+  </Step>
+
+  <Step title="Display the code and URL to the user">
+    Present `verification.userCode` and `verification.verificationUri` on screen. The user visits that URL on another device and enters the code.
+
+    ```swift
+    print("Visit: \(verification.verificationUri.absoluteString)")
+    print("Enter code: \(verification.userCode)")
+
+    // verificationUriComplete combines both into a single clickable link
+    if let completeUrl = verification.verificationUriComplete {
+        print("Or scan/visit: \(completeUrl.absoluteString)")
+    }
+    ```
+
+    | Property | Type | Description |
+    |----------|------|-------------|
+    | `userCode` | `String` | Short code the user types on the secondary device |
+    | `verificationUri` | `URL` | URL the user visits to authorize the device |
+    | `verificationUriComplete` | `URL?` | Convenience URL combining the URI and code (for QR codes) |
+    | `expiresIn` | `TimeInterval` | Seconds until this code expires |
+  </Step>
+
+  <Step title="Poll for completion">
+    Call `resume()` to begin polling the token endpoint. The SDK automatically handles the polling interval and `slow_down` server responses. This call blocks until the user completes authorization or the code expires.
+
+    ```swift
+    let token = try await flow.resume()
+    ```
+  </Step>
+
+  <Step title="Store the token">
+    Store the returned `Token` using `Credential.store(_:)`. See [Credential Management](/credentials/overview) for details.
+
+    ```swift
+    let credential = try Credential.store(token)
+    ```
+  </Step>
+</Steps>
+
+### Complete example
+
+```swift
+import OAuth2Auth
+
+func signIn() async throws {
+    let flow = DeviceAuthorizationFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access"
+    )
+
+    // Step 1: Request the device code
+    let verification = try await flow.start()
+
+    // Step 2: Show the code and URL
+    updateUI(
+        code: verification.userCode,
+        url: verification.verificationUri
+    )
+
+    // Step 3: Poll until the user authorizes (or the code expires)
+    let token = try await flow.resume()
+
+    // Step 4: Store
+    let credential = try Credential.store(token)
+}
+```
+
+### tvOS example
+
+```swift
+// ViewController.swift (tvOS)
+import UIKit
+import OAuth2Auth
+
+class SignInViewController: UIViewController {
+    @IBOutlet weak var userCodeLabel: UILabel!
+    @IBOutlet weak var verificationUriLabel: UILabel!
+
+    private let flow = DeviceAuthorizationFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "your-client-id",
+        scope: "openid profile email offline_access"
+    )
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Task {
+            do {
+                let verification = try await flow.start()
+                userCodeLabel.text = verification.userCode
+                verificationUriLabel.text = verification.verificationUri.absoluteString
+
+                let token = try await flow.resume()
+                let credential = try Credential.store(token)
+                // Navigate to authenticated UI
+            } catch {
+                showError(error)
+            }
+        }
+    }
+}
+```
+
+### Completion block variant
+
+```swift
+flow.start { result in
+    switch result {
+    case .success(let verification):
+        self.showCode(verification.userCode, url: verification.verificationUri)
+        self.flow.resume { tokenResult in
+            switch tokenResult {
+            case .success(let token):
+                try? Credential.store(token)
+            case .failure(let error):
+                print("Polling failed: \(error)")
+            }
+        }
+    case .failure(let error):
+        print("Start failed: \(error)")
+    }
+}
+```
+
+## Context customization
+
+Pass a `DeviceAuthorizationFlow.Context` to `start(with:)` to supply optional ACR values:
+
+```swift
+var context = DeviceAuthorizationFlow.Context()
+context.acrValues = ["urn:okta:loa:2fa:any"]
+
+let verification = try await flow.start(with: context)
+```
+
+## Delegate pattern
+
+Conform to `DeviceAuthorizationFlowDelegate` for event-driven integration:
+
+```swift
+class MyDelegate: DeviceAuthorizationFlowDelegate {
+    func authenticationStarted<Flow: DeviceAuthorizationFlow>(flow: Flow) {
+        print("Started")
+    }
+
+    func authentication<Flow: DeviceAuthorizationFlow>(
+        flow: Flow,
+        received verification: DeviceAuthorizationFlow.Verification
+    ) {
+        // Present verification.userCode and verification.verificationUri to the user
+    }
+
+    func authentication<Flow: DeviceAuthorizationFlow>(flow: Flow, received token: Token) {
+        try? Credential.store(token)
+    }
+
+    func authenticationFinished<Flow: DeviceAuthorizationFlow>(flow: Flow) {
+        print("Finished")
+    }
+}
+
+flow.add(delegate: myDelegate)
+flow.start()
+```
+
+## Error handling
+
+| Error | Cause |
+|-------|-------|
+| `OAuth2Error.invalidUrl` | The server does not expose a `device_authorization_endpoint` |
+| `OAuth2Error.invalidContext` | `resume()` was called before `start()` |
+
+<Warning>
+If the user does not authorize the device before `verification.expiresIn` elapses, `resume()` will throw an error. Present a "Try Again" button that calls `flow.start()` again to obtain a fresh code.
+</Warning>
+
+## Cancellation
+
+To cancel a pending poll (e.g., the user navigates away):
+
+```swift
+await flow.reset()
+```

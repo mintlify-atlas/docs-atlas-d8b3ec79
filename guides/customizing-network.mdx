@@ -1,0 +1,168 @@
+---
+title: "Customizing Network Requests"
+description: "Customize how the SDK performs network requests."
+---
+
+The Okta Mobile Swift SDK routes all network traffic through a single, extensible layer built around the `APIClient` protocol. This design gives you full visibility into outgoing requests and incoming responses, with hooks to modify, log, or retry them.
+
+## `APIClient` protocol
+
+Every component that sends network requests — including `OAuth2Client` — implements `APIClient`. This means every client in the SDK supports the same delegate and configuration hooks.
+
+## `APIClientDelegate`
+
+`APIClientDelegate` is the primary extension point for monitoring and modifying network behavior. Register a delegate on any client using `add(delegate:)`:
+
+```swift
+import AuthFoundation
+
+flow.client.add(delegate: self)
+```
+
+The delegate receives callbacks at key points in the request lifecycle.
+
+### Modifying outgoing requests
+
+Implement `api(client:willSend:)` to intercept a request before it is sent. The `URLRequest` is passed as an `inout` parameter, so you can read and mutate it in place:
+
+```swift
+extension MyNetworkDelegate: APIClientDelegate {
+    func api(client: APIClient, willSend request: inout URLRequest) {
+        // Add a custom header to every outgoing SDK request
+        request.addValue("my-value", forHTTPHeaderField: "X-My-Header")
+
+        // Or log the request for analytics
+        print("SDK request: \(request.url?.absoluteString ?? "")")
+    }
+}
+```
+
+This is useful for:
+
+- Injecting correlation or tracing headers
+- Adding analytics or logging
+- Conditional request modification based on the endpoint
+
+### Monitoring responses
+
+Implement `api(client:didSend:received:)` to inspect the raw response after it arrives. The response object includes:
+
+- The original `URLRequest`
+- HTTP status and headers
+- `APIRateLimit` data (see [Rate limit handling](#rate-limit-handling) below)
+- Pagination links (next, previous, current)
+- A request ID for debugging
+
+```swift
+extension MyNetworkDelegate: APIClientDelegate {
+    func api(client: APIClient, didSend request: URLRequest, received response: APIResponse) {
+        if let requestId = response.requestId {
+            // Log the Okta request ID for support debugging
+            print("Okta-Request-Id: \(requestId)")
+        }
+    }
+}
+```
+
+## Rate limit handling
+
+The Okta API returns HTTP `429` when a rate limit is exceeded. The SDK automatically retries these requests up to 3 times by default.
+
+To customize this behavior, implement `api(client:shouldRetry:)` on your delegate:
+
+```swift
+extension MyNetworkDelegate: APIClientDelegate {
+    func api(client: APIClient, shouldRetry request: URLRequest) -> APIRetry {
+        // Opt out of automatic retries entirely
+        return .doNotRetry
+
+        // Or use the default retry behavior
+        // return .retry
+    }
+}
+```
+
+`APIRetry` controls whether the SDK retries the request. Returning `.doNotRetry` propagates the `429` error to your call site immediately.
+
+<Note>
+The default maximum retry count is 3. Retries use the `Retry-After` header value from the `429` response to determine the delay before the next attempt.
+</Note>
+
+## Adding a delegate to a flow client
+
+Most authentication flows expose a `.client` property typed as `OAuth2Client`. Add your delegate there before starting the flow:
+
+```swift
+import AuthFoundation
+import OAuth2Auth
+
+func configureFlow() {
+    let flow = DeviceAuthorizationFlow(
+        issuerURL: URL(string: "https://example.okta.com")!,
+        clientId: "abc123client",
+        scope: "openid offline_access email profile"
+    )
+
+    // Register delegate before starting
+    flow.client.add(delegate: self)
+
+    Task {
+        let context = try await flow.start()
+        // ...
+    }
+}
+```
+
+## `DebugAPIRequestObserver`
+
+For development builds, `AuthFoundation` ships a `DebugAPIRequestObserver` that logs all requests and responses to the console. Add it once at app startup:
+
+```swift
+#if DEBUG
+import AuthFoundation
+
+func setupDebugLogging() {
+    let observer = DebugAPIRequestObserver()
+    // Attach to the shared OAuth2Client or any specific client
+    OAuth2Client.shared?.add(delegate: observer)
+}
+#endif
+```
+
+<Warning>
+`DebugAPIRequestObserver` logs token values and response bodies. Never enable it in production builds.
+</Warning>
+
+## Full example: custom headers and response logging
+
+```swift
+import AuthFoundation
+
+final class NetworkMonitor: APIClientDelegate {
+
+    // Inject a header into every outgoing request
+    func api(client: APIClient, willSend request: inout URLRequest) {
+        request.addValue(
+            "my-app/1.0 (iOS)",
+            forHTTPHeaderField: "X-App-Version"
+        )
+    }
+
+    // Log rate limit information from every response
+    func api(client: APIClient, didSend request: URLRequest, received response: APIResponse) {
+        if let rateLimit = response.rateLimit {
+            print(
+                "Rate limit: \(rateLimit.remaining)/\(rateLimit.limit), " +
+                "resets at \(rateLimit.reset)"
+            )
+        }
+    }
+
+    // Never retry automatically — surface 429s to the caller
+    func api(client: APIClient, shouldRetry request: URLRequest) -> APIRetry {
+        return .doNotRetry
+    }
+}
+```
+
+Register this delegate on your client and it will apply to all requests made through that client for the lifetime of the delegate registration.

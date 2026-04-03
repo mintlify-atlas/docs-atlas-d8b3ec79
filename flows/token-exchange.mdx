@@ -1,0 +1,188 @@
+---
+title: "Token Exchange (Native SSO)"
+description: "Exchange a device secret and ID token for new access tokens to enable Native Single Sign-On across apps on the same device."
+---
+
+`TokenExchangeFlow` implements the [OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693) specification (`urn:ietf:params:oauth:grant-type:token-exchange`) to enable **Native SSO** on Apple platforms. It allows one app to exchange a device secret and ID token—originally obtained with the `device_sso` scope—for new tokens scoped to a different app, without requiring the user to sign in again.
+
+**Use this flow when:**
+
+- Your organization has multiple apps on the same device and you want seamless single sign-on between them.
+- You have a primary app that obtains a `device_sso`-scoped token and want companion apps to inherit the session.
+- You are building an app extension or companion app that needs credentials tied to the same device identity.
+
+## Library
+
+```swift
+import OAuth2Auth
+```
+
+## Prerequisites
+
+The primary app must have authenticated with the `device_sso` scope to receive a device secret:
+
+```swift
+// Primary app: sign in requesting device_sso
+let auth = BrowserSignin(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "primary-client-id",
+    scope: "openid profile email offline_access device_sso",
+    redirectUri: URL(string: "com.example.primary:/callback")!
+)
+let primaryToken = try await auth.signIn(from: view.window)
+
+// Extract the device secret and ID token to share with companion apps
+let deviceSecret = primaryToken.deviceSecret   // String?
+let idToken = primaryToken.idToken?.rawValue   // String?
+```
+
+<Note>
+The `device_sso` scope must be enabled for your Okta application in the Admin Console. Check the **Sign On** policy and **Application** settings.
+</Note>
+
+## Initializers
+
+### From inline parameters
+
+```swift
+let flow = TokenExchangeFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "companion-client-id",
+    scope: "openid profile email offline_access"
+)
+```
+
+### From inline parameters with explicit audience
+
+An `audience` can be supplied via the `Context` (see [Context customization](#context-customization)):
+
+```swift
+// Using the default audience (api://default)
+let flow = TokenExchangeFlow(
+    issuerURL: URL(string: "https://your-domain.okta.com")!,
+    clientId: "companion-client-id",
+    scope: "openid profile email offline_access"
+)
+```
+
+### From an existing OAuth2Client
+
+```swift
+let flow = client.tokenExchangeFlow()
+```
+
+## Token types
+
+The `TokenExchangeFlow.TokenType` enum defines the role each token plays in the exchange request:
+
+| Case | Parameters | Description |
+|------|-----------|-------------|
+| `.actor(type:value:)` | `Kind`, `String` | The device-level actor token (typically the device secret) |
+| `.subject(type:value:)` | `Kind`, `String` | The user-level subject token (typically the ID token) |
+
+### `TokenType.Kind` values
+
+| Kind | Raw value | Typical use |
+|------|-----------|-------------|
+| `.deviceSecret` | `"device-secret"` | Device secret from the primary app |
+| `.idToken` | `"id_token"` | ID token from the primary app |
+| `.accessToken` | `"access_token"` | Access token (less common for SSO) |
+| `.refreshToken` | `"refresh_token"` | Refresh token |
+
+## Performing the exchange
+
+Call `start(with:)` passing an array of `TokenType` values. At minimum you need one `.actor` and one `.subject`:
+
+```swift
+let token = try await flow.start(with: [
+    .actor(type: .deviceSecret, value: deviceSecret),
+    .subject(type: .idToken, value: idToken)
+])
+```
+
+### Complete example
+
+```swift
+import OAuth2Auth
+
+func performNativeSSO(deviceSecret: String, idToken: String) async throws {
+    let flow = TokenExchangeFlow(
+        issuerURL: URL(string: "https://your-domain.okta.com")!,
+        clientId: "companion-client-id",
+        scope: "openid profile email offline_access"
+    )
+
+    let token = try await flow.start(with: [
+        .actor(type: .deviceSecret, value: deviceSecret),
+        .subject(type: .idToken, value: idToken)
+    ])
+
+    // Store the companion app's own credentials
+    let credential = try Credential.store(token)
+}
+```
+
+### Retrieving device secret and ID token from a stored credential
+
+```swift
+if let credential = Credential.default {
+    let deviceSecret = credential.token.deviceSecret
+    let idToken = credential.token.idToken?.rawValue
+
+    if let deviceSecret, let idToken {
+        try await performNativeSSO(deviceSecret: deviceSecret, idToken: idToken)
+    }
+}
+```
+
+See [Credential Management](/credentials/overview) for details on accessing and storing tokens.
+
+### Completion block variant
+
+```swift
+flow.start(with: [
+    .actor(type: .deviceSecret, value: deviceSecret),
+    .subject(type: .idToken, value: idToken)
+]) { result in
+    switch result {
+    case .success(let token):
+        try? Credential.store(token)
+    case .failure(let error):
+        print("Token exchange failed: \(error)")
+    }
+}
+```
+
+## Context customization
+
+Supply a `TokenExchangeFlow.Context` to control the audience or add ACR values:
+
+```swift
+let context = TokenExchangeFlow.Context(
+    audience: .default,            // or .custom("https://api.example.com")
+    acrValues: ["urn:okta:loa:1fa:any"]
+)
+
+let token = try await flow.start(with: [
+    .actor(type: .deviceSecret, value: deviceSecret),
+    .subject(type: .idToken, value: idToken)
+], context: context)
+```
+
+### `Audience` values
+
+| Case | String value | Description |
+|------|-------------|-------------|
+| `.default` | `"api://default"` | Okta's default API audience |
+| `.custom(String)` | Your value | A custom resource server audience URL |
+
+## Error handling
+
+| Error | Cause |
+|-------|-------|
+| `OAuth2Error.cannotComposeUrl` | The `tokens` array passed to `start(with:)` was empty |
+| `OAuth2ServerError` | The authorization server rejected the exchange (e.g. expired tokens, mismatched client) |
+
+<Warning>
+Token exchange will fail if the device secret or ID token has expired, or if the companion app's `clientId` is not configured for Native SSO in the Okta Admin Console.
+</Warning>
